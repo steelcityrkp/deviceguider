@@ -82,8 +82,10 @@ Optional device overrides in `device.json`:
 
 ## Rebuilding a device (direction, not yet automated)
 Rebuilding starts only after the device's data is **verified preserved and recoverable**.
-Inventory is not backup. Until the inventory/backup capabilities exist (see the Architecture
-roadmap), before reformatting:
+Inventory is not backup. Until the backup capabilities exist (see the Architecture roadmap), before reformatting:
+0. Run `tools\Inventory.ps1 -OutputPath <external media> -MeasureFolders -Zip` (elevated if
+   possible) and keep the bundle: it lists what is installed, where data lives and which
+   credential stores exist. See [Inventory.md](Inventory.md).
 1. Confirm every workspace repository is pushed (`git status`, `git log @{u}..`) and that
    non-Git workspace documents are backed up and spot-restored.
 2. Note credential recovery paths for each provider account (Claude: log in again and

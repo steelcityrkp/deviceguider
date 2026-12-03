@@ -121,12 +121,15 @@ runtime in a clean `pwsh -NoProfile` before swapping; the replaced runtime is ke
 
 v0.1 deliberately implements only workspace and Claude provisioning. Planned direction:
 
-1. **Standalone discovery & inventory (next).** A self-contained, read-only script that runs
+1. **Standalone discovery & inventory (first version: `tools/Inventory.ps1`, see
+   [Inventory.md](Inventory.md)).** A self-contained, read-only script that runs
    on an unhealthy or unprovisioned device (no install, no profile, no network) and writes
    a timestamped inventory bundle: hardware, drivers, Windows configuration, installed
    applications (winget/registry/Store), SDKs and tools, storage volumes and data locations,
    user profile folders, sync clients, credential stores (presence only, never contents).
    It must not depend on the DG runtime; the runtime may later import its output.
+   Next: `dg-doctor` facts from the latest bundle, comparing two bundles (drift, reference
+   device), and the backup planning that consumes it.
 2. **Data preservation & backup planning.** Inventory is not backup. Map data locations to
    backup coverage, find unprotected data, verify restorability. **Reconstruction is gated
    on verified preservation.**

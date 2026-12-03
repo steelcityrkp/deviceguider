@@ -8,6 +8,9 @@ archives/
 .claude.json
 .claude.json.backup
 *.tmp-*
+inventory-*/
+inventory-*.zip
+winget-export.json
 
 # Local Claude Code settings for working on this repo
 .claude/settings.local.json

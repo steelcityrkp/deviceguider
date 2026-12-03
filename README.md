@@ -65,6 +65,7 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `claude-<ws>` | Claude Code in the workspace's own configuration directory; all native arguments are forwarded |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
+| `tools\Inventory.ps1` | Standalone, read-only device inventory (hardware, drivers, Windows, software, dev tools, storage, data locations, sync clients, credential-store presence). Runs without DeviceGuider installed, in Windows PowerShell 5.1 or 7: [docs/Inventory.md](docs/Inventory.md) |
 | `operations\claude\RetireLegacy.ps1 -Action ...` | Audit / Archive / Gate / Ungate / Purge / Restore the legacy `~/.claude` environment. Runbook: [docs/LegacyRetirement.md](docs/LegacyRetirement.md) |
 
 ## Repository layout
@@ -79,8 +80,9 @@ modules/DeviceGuider.Core        locations, JSON, device profile, link-aware pat
 modules/DeviceGuider.Workspaces  workspace registry, navigation, ws-status/ws-doctor
 modules/DeviceGuider.Claude      launchers, identity contracts, legacy retirement
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
+tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source
-docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, LegacyRetirement
+docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, LegacyRetirement, Inventory
 ```
 
 ## Where state lives
@@ -94,6 +96,7 @@ docs/                       Architecture, Configuration, DeviceOnboarding, Claud
 | Identity contracts | `%LOCALAPPDATA%\DeviceGuider\identities\claude.json` | no |
 | Provider state (credentials, sessions) | `~/.claude-<ws>` per workspace | **never** |
 | Legacy archives (sensitive) | `%LOCALAPPDATA%\DeviceGuider\archives\` | **never** |
+| Inventory bundles (private) | `%LOCALAPPDATA%\DeviceGuider\inventory\` or external media | **never** |
 | Workspace content | `<WorkspaceRoot>\<directory>` | per repository |
 
 ## Requirements

@@ -29,3 +29,7 @@ changes and `docs/Configuration.md` before touching what belongs to configuratio
 - Keep machine-readable launcher output clean: host-only messages (`Write-Host`) and only for
   interactive launches.
 - New capabilities follow the extension model in `docs/Architecture.md`.
+- `tools/Inventory.ps1` is the exception to "PowerShell 7 only": it must stay standalone (no
+  modules, runtime or configuration), read-only, offline by default, ASCII, and Windows
+  PowerShell 5.1 compatible (`[System.IO.Path]::Combine`, not `Join`). It never reads secret
+  contents; credential stores are recorded by presence only. See `docs/Inventory.md`.
