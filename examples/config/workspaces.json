@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "description": "Example workspace registry. Copy this folder into your own (private) configuration repository and edit it. Directories are relative to each device's workspace root (Install.ps1 -WorkspaceRoot).",
+  "workspaces": [
+    {
+      "id": "home",
+      "name": "Home",
+      "directory": "Home",
+      "type": "personal",
+      "description": "Personal workspace: personal projects, finances, journaling, research."
+    },
+    {
+      "id": "acme",
+      "name": "Acme Corp",
+      "directory": "Acme",
+      "type": "organization",
+      "description": "An organization you work for or run."
+    },
+    {
+      "id": "globex",
+      "name": "Globex",
+      "directory": "Globex",
+      "type": "organization",
+      "description": "A second organization, with its own separate Claude account."
+    }
+  ]
+}

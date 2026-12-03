@@ -1,0 +1,17 @@
+# DeviceGuider keeps device state, provider state and credentials OUTSIDE this repository
+# (%LOCALAPPDATA%\DeviceGuider, ~/.claude-*). These patterns are a second line of defense.
+device.json
+identities/
+archives/
+*.credentials.json
+.credentials.json
+.claude.json
+.claude.json.backup
+*.tmp-*
+
+# Local Claude Code settings for working on this repo
+.claude/settings.local.json
+
+# Test output
+testResults.xml
+coverage.xml

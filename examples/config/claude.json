@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "description": "Example Claude Code provider definitions: one isolated Claude configuration directory per workspace. Identity contracts (org ids) are enrolled per device with dg-claude-enroll and are NOT stored here. expectedIdentity holds only non-identifying expectations; remove orgName if your organization name is private.",
+  "executable": "claude",
+  "environments": [
+    {
+      "workspace": "home",
+      "command": "claude-home",
+      "subscription": "Personal Pro",
+      "configDirectory": "~/.claude-home",
+      "expectedIdentity": {
+        "authMethod": "claude.ai",
+        "apiProvider": "firstParty",
+        "subscriptionType": "pro"
+      }
+    },
+    {
+      "workspace": "acme",
+      "command": "claude-acme",
+      "subscription": "Acme Team",
+      "configDirectory": "~/.claude-acme",
+      "expectedIdentity": {
+        "authMethod": "claude.ai",
+        "apiProvider": "firstParty",
+        "subscriptionType": "team",
+        "orgName": "Acme Corp"
+      }
+    },
+    {
+      "workspace": "globex",
+      "command": "claude-globex",
+      "subscription": "Globex Team",
+      "configDirectory": "~/.claude-globex",
+      "expectedIdentity": {
+        "authMethod": "claude.ai",
+        "apiProvider": "firstParty",
+        "subscriptionType": "team"
+      }
+    }
+  ],
+  "recoveryCommands": ["auth", "doctor", "setup-token"],
+  "informationalArguments": ["--version", "-v", "--help", "-h"],
+  "subcommands": ["agents", "attach", "auth", "auto-mode", "doctor", "gateway", "import", "install", "logs", "mcp", "plugin", "plugins", "purge", "respawn", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade"],
+  "guardedEnvironmentVariables": [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_ORGANIZATION_ID",
+    "ANTHROPIC_AWS_API_KEY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_PROJECT_DIR_NAME"
+  ],
+  "legacy": {
+    "description": "The unqualified default Claude Code environment. Retired only through operations/claude/RetireLegacy.ps1.",
+    "paths": ["~/.claude", "~/.claude.json", "~/.claude.json.backup"]
+  }
+}

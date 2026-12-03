@@ -1,0 +1,106 @@
+# DeviceGuider
+
+DeviceGuider (DG) is a system for provisioning, configuring, auditing, maintaining,
+preserving and reconstructing your computing devices across personal and organizational
+**workspaces**: software development, business operations, accounting, finance, journaling,
+research, creative work and more.
+
+**v0.1 (Workspace and Claude Provisioning)** sets up portable workspace definitions, one
+isolated Claude Code environment per workspace with verified identity contracts, diagnostics,
+and an explicit way to retire the legacy unqualified `claude` environment.
+
+> Status: early and Windows-only (PowerShell 7.2+). The scope will grow; see the
+> [roadmap](docs/Architecture.md#roadmap).
+
+## Engine and configuration
+
+DeviceGuider is split in two:
+
+| | What | Where |
+|---|---|---|
+| **Engine** | This repository: modules, installer, operations, tests, docs | public |
+| **Configuration** | *Your* workspaces, Claude environments, and any assets your setup uses | your own (private) repository |
+
+The engine never contains anyone's configuration. You keep yours in a repository of your own,
+starting from [`examples/config`](examples/config), and point the installer at it.
+See [docs/Configuration.md](docs/Configuration.md).
+
+## Quick start
+
+```powershell
+# 1. Get the engine and create your configuration (once).
+git clone https://github.com/steelcityrkp/deviceguider.git
+mkdir my-deviceguider-config
+Copy-Item deviceguider\examples\config my-deviceguider-config\config -Recurse
+# edit my-deviceguider-config\config\workspaces.json and claude.json, then commit them privately
+
+# 2. Install on this device.
+cd deviceguider
+.\Test.ps1                                                   # optional: sandboxed test suite
+.\Install.ps1 -ConfigPath ..\my-deviceguider-config\config -WorkspaceRoot 'C:\Source\Repos' -WhatIf
+.\Install.ps1 -ConfigPath ..\my-deviceguider-config\config -WorkspaceRoot 'C:\Source\Repos'
+
+# 3. Open a new PowerShell 7 session.
+dg-doctor
+```
+
+On another device, only the root changes: `-WorkspaceRoot 'D:\Repos'`. Later updates are just
+`.\Install.ps1`, which reuses the recorded configuration path and workspace root.
+
+Then authenticate and enroll each Claude environment:
+[docs/ClaudeEnvironments.md](docs/ClaudeEnvironments.md#authenticate-and-enroll).
+
+## Commands
+
+Commands named `<id>` / `<ws>` are generated from your configuration (the example
+configuration produces `ws-home`, `claude-acme`, and so on).
+
+| Command | Purpose |
+|---|---|
+| `dg-status` | Device, runtime and provider summary |
+| `dg-doctor` | Full diagnostics (runtime integrity, engine/configuration drift, device profile, workspaces, Claude identities, legacy state). `-SkipIdentity` avoids calling Claude |
+| `ws-status` | Workspaces on this device (`*` marks the current one) |
+| `ws-doctor` | Workspace diagnostics (missing directories, links, nesting) |
+| `ws-<id>` | Go to a workspace root |
+| `claude-<ws>` | Claude Code in the workspace's own configuration directory; all native arguments are forwarded |
+| `dg-claude-status` | Each Claude environment's identity state |
+| `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
+| `operations\claude\RetireLegacy.ps1 -Action ...` | Audit / Archive / Gate / Ungate / Purge / Restore the legacy `~/.claude` environment. Runbook: [docs/LegacyRetirement.md](docs/LegacyRetirement.md) |
+
+## Repository layout
+
+```text
+Install.ps1                 installer (Discover > Plan > Apply > Verify; -WhatIf, -Rollback, -Uninstall)
+Test.ps1                    Pester 5 test runner (sandboxed, mock claude.exe)
+VERSION                     engine version
+DeviceGuider.Profile.ps1    session loader, dot-sourced from the installed runtime by the profile block
+examples/config/            example configuration to copy into your own repository (also the test fixture)
+modules/DeviceGuider.Core        locations, JSON, device profile, link-aware paths, diagnostics registry
+modules/DeviceGuider.Workspaces  workspace registry, navigation, ws-status/ws-doctor
+modules/DeviceGuider.Claude      launchers, identity contracts, legacy retirement
+operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
+tests/                      Pester tests + mock Claude executable source
+docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, LegacyRetirement
+```
+
+## Where state lives
+
+| State | Location | In Git? |
+|---|---|---|
+| Engine | this repository | public |
+| Desired state (your configuration) | your configuration repository | private |
+| Installed runtime (engine + configuration copy) | `%LOCALAPPDATA%\DeviceGuider\runtime` (+ `runtime.previous`) | no |
+| Device state | `%LOCALAPPDATA%\DeviceGuider\device.json`, `state\`, `backups\` | no |
+| Identity contracts | `%LOCALAPPDATA%\DeviceGuider\identities\claude.json` | no |
+| Provider state (credentials, sessions) | `~/.claude-<ws>` per workspace | **never** |
+| Legacy archives (sensitive) | `%LOCALAPPDATA%\DeviceGuider\archives\` | **never** |
+| Workspace content | `<WorkspaceRoot>\<directory>` | per repository |
+
+## Requirements
+
+Windows, PowerShell 7.2+, Git, and the Claude Code native build on `PATH`. Pester 5.5+ to run
+the tests.
+
+## License
+
+[MIT](LICENSE)

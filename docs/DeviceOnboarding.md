@@ -1,0 +1,92 @@
+# Device onboarding
+
+## Prerequisites
+* Windows with **PowerShell 7.2+** (`winget install Microsoft.PowerShell`).
+* Git.
+* Claude Code native build on PATH (`claude --version`).
+* Your configuration repository (see [Configuration.md](Configuration.md)).
+* Pester 5.5+ only to run tests (`Install-Module Pester -Scope CurrentUser -MinimumVersion 5.5.0`).
+
+## New device
+
+```powershell
+# 1. Choose this device's workspace root; clone the engine and your configuration.
+$root = 'D:\Repos'
+$tools = "$root\<your personal workspace>"        # anywhere works; a personal workspace is natural
+git clone https://github.com/steelcityrkp/deviceguider.git "$tools\deviceguider"
+git clone <your private configuration remote> "$tools\my-deviceguider-config"
+cd "$tools\deviceguider"
+
+# 2. Optional: verify the engine on this device.
+.\Test.ps1
+
+# 3. Review the plan, then install.
+.\Install.ps1 -ConfigPath "$tools\my-deviceguider-config\config" -WorkspaceRoot $root -WhatIf
+.\Install.ps1 -ConfigPath "$tools\my-deviceguider-config\config" -WorkspaceRoot $root
+#   add -CreateMissingWorkspaces on a blank device
+
+# 4. New PowerShell session.
+dg-doctor
+ws-status
+```
+
+Then authenticate and enroll each Claude environment (see
+[ClaudeEnvironments.md](ClaudeEnvironments.md#authenticate-and-enroll)). Contracts are
+device-local, so every device enrolls once per workspace.
+
+## Updating a device
+```powershell
+git -C <engine checkout> pull
+git -C <configuration checkout> pull
+cd <engine checkout>
+.\Test.ps1
+.\Install.ps1           # reuses the recorded configuration path and workspace root
+# new session
+dg-doctor               # 'Source drift: OK' confirms the runtime matches engine and configuration
+```
+
+`dg-doctor` warns when either repository has changed since the last install, including new
+files in the configuration folder.
+
+## Changing the workspace root or configuration location
+* `.\Install.ps1 -WorkspaceRoot 'E:\Repos'` updates `device.json` and records
+  `previousWorkspaceRoot`. It does **not** move workspace content. Move it first, then re-install.
+* `.\Install.ps1 -ConfigPath <new folder>` switches the configuration source.
+
+## Rollback and removal
+| Goal | Command |
+|---|---|
+| Previous runtime | `.\Install.ps1 -Rollback` (swaps `runtime` and `runtime.previous`) |
+| Previous profile | Copy from `%LOCALAPPDATA%\DeviceGuider\backups\profile-<time>-profile.ps1` |
+| Remove integration | `.\Install.ps1 -Uninstall`: removes the profile block and runtime; keeps `device.json`, identities, state, archives, backups and all Claude configuration directories |
+| Bypass for one shell | `pwsh -NoProfile` |
+
+## Files on the device
+```text
+%LOCALAPPDATA%\DeviceGuider\
+  device.json                 workspaceRoot, configPath, sourcePath, profilePath, installedAt (+ optional overrides)
+  runtime\                    installed engine + config\ (copy of your configuration) + manifest.json
+  runtime.previous\           rollback target
+  identities\claude.json      identity contracts (orgId, email hash). Device-local
+  state\claude-legacy-gate.json
+  backups\                    profile backups
+  archives\                   legacy Claude archives (SENSITIVE)
+~\Documents\PowerShell\profile.ps1   (CurrentUserAllHosts) holds the DeviceGuider block
+~\.claude-<ws>                       Claude provider state per workspace (credentials, sessions)
+```
+
+Optional device overrides in `device.json`:
+```json
+{ "providers": { "claude": { "executable": "C:\\path\\to\\claude.exe" } } }
+```
+
+## Rebuilding a device (direction, not yet automated)
+Rebuilding starts only after the device's data is **verified preserved and recoverable**.
+Inventory is not backup. Until the inventory/backup capabilities exist (see the Architecture
+roadmap), before reformatting:
+1. Confirm every workspace repository is pushed (`git status`, `git log @{u}..`) and that
+   non-Git workspace documents are backed up and spot-restored.
+2. Note credential recovery paths for each provider account (Claude: log in again and
+   re-enroll; nothing in `~/.claude-*` needs to be carried over).
+3. Treat `%LOCALAPPDATA%\DeviceGuider\archives` as sensitive. Carry it only if you need old
+   sessions, and only via encrypted media.
