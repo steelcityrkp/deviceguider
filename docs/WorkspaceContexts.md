@@ -122,9 +122,26 @@ ws-acme                                           # switch this shell
 az login --tenant <tenantId>                      # Azure CLI, into ~/.azure-acme
 az account set --subscription <subscriptionId>
 az extension add --name <extension>               # each extension the workspace uses
+Remove-Item Env:BASECAMP_PROFILE                  # see below
 basecamp profile create acme --account <accountId>   # Basecamp CLI profile with its own login
+ws-acme                                           # sets BASECAMP_PROFILE again
 dg-map                                            # acme: ✔
 ```
+
+The context sets `BASECAMP_PROFILE` even before the profile exists, so that the Basecamp CLI
+never falls back to the shared default login. The CLI refuses to create a profile that
+`BASECAMP_PROFILE` already names ("unknown profile acme from BASECAMP_PROFILE"), so clear the
+variable for `basecamp profile create` and enter the workspace again afterwards (`dg-map`'s
+remedy does both). Inside `claude-<ws>`, clear it in the same command:
+`Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; basecamp profile create acme --account <accountId>`.
+
+Useful `basecamp profile create` flags:
+
+- `--account <accountId>`: the Basecamp account the profile uses (the definition's `accountId`).
+- `--device-code`: prints a link and a one-time code to approve from any device, without opening
+  a browser here (for remote sessions, or to approve in a browser signed in as the right person).
+- `--expect-identity <identityId>`: creates nothing unless the login is that Basecamp identity, so
+  approving as the wrong person fails instead of creating a profile for them.
 
 When every workspace has its own logins, sign out the shared defaults:
 

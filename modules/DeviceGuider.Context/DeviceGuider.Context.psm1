@@ -282,16 +282,19 @@ function Test-DGWorkspaceContext {
             elseif (-not $a.SignedIn) { New-DGContextResult $w.Id 'Azure' Missing 'not signed in' "$($a.Detail) ($($a.ConfigDirectory))" $login }
             elseif ($d.Azure.TenantId -and $a.TenantId -ne $d.Azure.TenantId) { New-DGContextResult $w.Id 'Azure' Mismatch "wrong directory" "signed in to tenant $($a.TenantId), expected $want ($($d.Azure.TenantId))" "ws-$($w.Id); az logout; $login" }
             elseif ($d.Azure.SubscriptionId -and $a.SubscriptionId -ne $d.Azure.SubscriptionId) { New-DGContextResult $w.Id 'Azure' Warn "default: $($a.SubscriptionName)" "default subscription is $($a.SubscriptionName), expected $(if ($d.Azure.SubscriptionName) { $d.Azure.SubscriptionName } else { $d.Azure.SubscriptionId })" "ws-$($w.Id); az account set --subscription $($d.Azure.SubscriptionId)" }
-            elseif (-not $d.Azure.TenantId) { New-DGContextResult $w.Id 'Azure' Info "signed in: $($a.TenantName)" "tenant $($a.TenantId) is not recorded in the definition" "Add azure.tenantId to $($d.Path)." }
+            elseif (-not $d.Azure.TenantId) { New-DGContextResult $w.Id 'Azure' Info "signed in: $(if ($a.TenantName) { $a.TenantName } elseif ($d.Azure.TenantName) { $d.Azure.TenantName } else { $a.TenantId })" "tenant $($a.TenantId) is not recorded in the definition" "Add azure.tenantId to $($d.Path)." }
             else { New-DGContextResult $w.Id 'Azure' OK "$(if ($a.TenantName) { $a.TenantName } else { $want }) / $($a.SubscriptionName)" "tenant $($a.TenantId), $($a.ConfigDirectory)" }
         }
         if ($d.Basecamp) {
             $b = Get-DGBasecampAuth -ProfileName $d.Basecamp.Profile
             $name = if ($d.Basecamp.AccountName) { $d.Basecamp.AccountName } elseif ($d.Basecamp.AccountId) { "account $($d.Basecamp.AccountId)" } else { 'its account' }
             $create = "basecamp profile create $($d.Basecamp.Profile)$(if ($d.Basecamp.AccountId) { " --account $($d.Basecamp.AccountId)" })"
+            # The context sets BASECAMP_PROFILE even before the profile exists (otherwise the CLI would fall
+            # back to the shared default login), and the CLI refuses to create a profile that it names.
+            $createCleared = "Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; $create; ws-$($w.Id)"
             if (-not $b.Available) { New-DGContextResult $w.Id 'Basecamp' Warn 'basecamp not installed' $b.Detail 'Install the Basecamp CLI.' }
-            elseif (-not $b.SignedIn) { New-DGContextResult $w.Id 'Basecamp' Missing $b.Detail "profile '$($d.Basecamp.Profile)' for $name" $(if ($b.Detail -match 'not set up') { $create } else { "basecamp auth login -P $($d.Basecamp.Profile)" }) }
-            elseif ($d.Basecamp.AccountId -and $b.AccountId -ne $d.Basecamp.AccountId) { New-DGContextResult $w.Id 'Basecamp' Mismatch 'wrong account' "profile '$($d.Basecamp.Profile)' uses account $($b.AccountId), expected $name ($($d.Basecamp.AccountId))" "basecamp profile delete $($d.Basecamp.Profile); $create" }
+            elseif (-not $b.SignedIn) { New-DGContextResult $w.Id 'Basecamp' Missing $b.Detail "profile '$($d.Basecamp.Profile)' for $name" $(if ($b.Detail -match 'not set up') { $createCleared } else { "basecamp auth login -P $($d.Basecamp.Profile)" }) }
+            elseif ($d.Basecamp.AccountId -and $b.AccountId -ne $d.Basecamp.AccountId) { New-DGContextResult $w.Id 'Basecamp' Mismatch 'wrong account' "profile '$($d.Basecamp.Profile)' uses account $($b.AccountId), expected $name ($($d.Basecamp.AccountId))" "basecamp profile delete $($d.Basecamp.Profile); $createCleared" }
             elseif (-not $d.Basecamp.AccountId) { New-DGContextResult $w.Id 'Basecamp' Info "signed in: account $($b.AccountId)" 'account id is not recorded in the definition' "Add basecamp.accountId to $($d.Path)." }
             else { New-DGContextResult $w.Id 'Basecamp' OK "$name" "profile '$($d.Basecamp.Profile)', account $($b.AccountId)" }
         }

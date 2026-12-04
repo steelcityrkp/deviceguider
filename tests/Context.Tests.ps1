@@ -10,8 +10,8 @@ BeforeAll {
         $Object | ConvertTo-Json -Depth 10 | Set-Content $p -Encoding utf8
     }
     function Get-AcmeDefinition { Get-Content (Join-Path $sb.ConfigRoot 'workspaces\acme.json') -Raw | ConvertFrom-Json }
-    function New-AzureAccount([string]$Tenant = '', [string]$Sub = '', [switch]$SignedOut) {
-        [pscustomobject]@{ ConfigDirectory = 'x'; Available = $true; SignedIn = -not $SignedOut; TenantId = $Tenant; TenantName = 'T'; SubscriptionId = $Sub; SubscriptionName = 'S'; Detail = $(if ($SignedOut) { 'not signed in' } else { '' }) }
+    function New-AzureAccount([string]$Tenant = '', [string]$Sub = '', [string]$TenantName = 'T', [switch]$SignedOut) {
+        [pscustomobject]@{ ConfigDirectory = 'x'; Available = $true; SignedIn = -not $SignedOut; TenantId = $Tenant; TenantName = $TenantName; SubscriptionId = $Sub; SubscriptionName = 'S'; Detail = $(if ($SignedOut) { 'not signed in' } else { '' }) }
     }
     function New-BasecampAuth([string]$Account = '', [string]$Detail = '') {
         [pscustomobject]@{ Profile = 'p'; Available = $true; SignedIn = [bool]$Account; AccountId = $Account; Detail = $Detail }
@@ -149,7 +149,7 @@ Describe 'Login checks and dg-map' {
         $az = $r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Azure' }
         $az.State | Should -Be 'Missing'
         $az.Remedy | Should -BeLike '*ws-acme; az login --tenant 00000000-0000-0000-0000-00000000aaaa*'
-        ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Basecamp' }).Remedy | Should -Be 'basecamp profile create acme --account 1000001'
+        ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Basecamp' }).Remedy | Should -Be 'Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; basecamp profile create acme --account 1000001; ws-acme'
         ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'GitHub' }).State | Should -Be 'OK'
         ($r | Where-Object { $_.Workspace -eq 'globex' -and $_.Service -eq 'GitHub' }).State | Should -Be 'Missing'
     }
@@ -164,6 +164,10 @@ Describe 'Login checks and dg-map' {
         $r = @(Test-DGWorkspaceContext)
         ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -in 'Azure', 'Basecamp' }).State | Should -Be @('OK', 'OK')
         ($r | Where-Object { $_.Workspace -eq 'globex' -and $_.Service -eq 'Azure' }).State | Should -Be 'Info'
+    }
+    It 'names the directory from the definition when the Azure CLI does not return its name' {
+        Mock-Probes -Azure (New-AzureAccount -Tenant '22222222-2222-2222-2222-222222222222' -TenantName '')
+        (Test-DGWorkspaceContext -Workspace globex | Where-Object Service -eq 'Azure').Summary | Should -Be 'signed in: Globex'
     }
     It 'warns about shared default logins that a shell without a workspace would use' {
         Mock-Probes -Shared (New-AzureAccount -Tenant 't') -SharedBasecamp (New-BasecampAuth -Account '42')
