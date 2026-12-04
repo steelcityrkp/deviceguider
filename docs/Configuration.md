@@ -82,6 +82,47 @@ Start from `examples/config/claude.json`; normally you edit only `environments`.
 | `recoveryCommands`, `informationalArguments`, `subcommands` | how launcher invocations are classified; keep the example's values unless Claude Code changes |
 | `guardedEnvironmentVariables` | variables that make launchers refuse work, because they would bypass the workspace login |
 | `legacy.paths` | the unqualified Claude environment, for retirement |
+| `provision` | optional: settings applied to the environments' `settings.json` by `dg-claude-provision` (below) |
+
+### Provisioned Claude settings (`provision`)
+
+Each item merges top-level keys into the user `settings.json` of the environments it names:
+
+```json
+"provision": [
+  {
+    "id": "statusline",
+    "environments": "*",
+    "settings": {
+      "statusLine": { "type": "command", "command": "pwsh -NoProfile -File \"{assets}/claude/statusline.ps1\"", "padding": 0 }
+    }
+  },
+  { "id": "acme-prefs", "environments": ["acme"], "settings": { "theme": "dark" } }
+]
+```
+
+| Field | Rules |
+|---|---|
+| `id` | lowercase letters, digits, `-`; unique |
+| `environments` | `"*"` (every environment) or a list of workspace ids |
+| `settings` | top-level `settings.json` keys and their values. A key may be set by only one item per environment. Credential and login settings (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `forceLoginMethod`, `forceLoginOrgUUID`, `otelHeadersHelper`) and guarded variables in `env` are refused |
+
+String values may use two placeholders, expanded with forward slashes:
+`{assets}` is the installed copy of your configuration's `assets` folder (so scripts update with
+`Install.ps1`), and `{configDirectory}` is the environment's Claude configuration directory.
+Every `{assets}/<path>` must exist (no spaces, no `..`); `Install.ps1` refuses the configuration
+otherwise.
+
+`dg-claude-provision` (`-WhatIf` first) applies them and `dg-doctor` reports drift. It never
+overwrites silently: it adds missing keys, updates keys still holding the value it last applied,
+and removes keys it applied once you delete them from the configuration. A value you changed by
+hand is reported as a conflict and kept, unless you pass `-Force`. `settings.json` is edited in
+place (every other key keeps its exact text) and backed up to
+`%LOCALAPPDATA%\DeviceGuider\backups\claude` before each change; what DeviceGuider applied is
+recorded in `%LOCALAPPDATA%\DeviceGuider\claude\provisioned.json`.
+
+Project settings (`.claude/settings.json` in a repository) take precedence over these user
+settings, so a repository that defines its own status line keeps it.
 
 ## Sharing with others
 

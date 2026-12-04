@@ -38,7 +38,17 @@
       }
     }
   ],
-  "recoveryCommands": ["auth", "doctor", "setup-token"],
+  "provision": [
+    {
+      "id": "statusline",
+      "description": "One status line for every Claude environment; the script ships in assets/claude.",
+      "environments": "*",
+      "settings": {
+        "statusLine": { "type": "command", "command": "pwsh -NoProfile -File \"{assets}/claude/statusline.ps1\"", "padding": 0 }
+      }
+    }
+  ],
+  "recoveryCommands":["auth", "doctor", "setup-token"],
   "informationalArguments": ["--version", "-v", "--help", "-h"],
   "subcommands": ["agents", "attach", "auth", "auto-mode", "doctor", "gateway", "import", "install", "logs", "mcp", "plugin", "plugins", "purge", "respawn", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade"],
   "guardedEnvironmentVariables": [

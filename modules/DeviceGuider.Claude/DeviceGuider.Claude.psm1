@@ -37,6 +37,7 @@ function Get-DGClaudeConfig {
         foreach ($l in $legacyDirs) { if (Test-DGSamePath $dir $l) { throw "Claude configuration: '$($e.command)' uses the legacy configuration location '$dir'." } }
         $seenWs[$e.workspace] = $true; $seenCmd[$e.command] = $true; $seenDir[$dir.ToLowerInvariant()] = $true
     }
+    if ($null -ne $cfg.PSObject.Properties['provision']) { Test-DGClaudeProvisionDefinition -Config $cfg }
     return $cfg
 }
 
@@ -757,6 +758,284 @@ function Restore-DGClaudeLegacyArchive {
 
 #endregion
 
+#region Settings provisioning
+<#
+    claude.json may carry a 'provision' list. Each item merges top-level keys into the
+    settings.json of the environments it names ("*" = all). String values may reference
+    {assets} (the installed configuration's assets folder) and {configDirectory} (the
+    environment's configuration directory), both expanded with forward slashes.
+
+    Ownership: DeviceGuider records each key it applied (state\..\claude\provisioned.json).
+    It adds missing keys, updates keys still holding its last-applied value, and removes keys it
+    applied once they leave the configuration. A value changed outside DeviceGuider is a conflict:
+    reported, never overwritten unless -Force (settings.json is backed up first). settings.json is
+    edited as a JSON document, so every other key keeps its exact text and order.
+#>
+
+$script:DGJsonWriteOptions = [System.Text.Json.JsonSerializerOptions]::new()
+$script:DGJsonWriteOptions.WriteIndented = $true
+$script:DGJsonWriteOptions.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+$script:DGJsonReadOptions = [System.Text.Json.JsonDocumentOptions]::new()
+$script:DGJsonReadOptions.CommentHandling = [System.Text.Json.JsonCommentHandling]::Skip
+$script:DGJsonReadOptions.AllowTrailingCommas = $true
+
+# Settings that carry or control credentials and logins: never provisioned from configuration.
+$script:DGForbiddenSettings = 'apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'forceLoginMethod', 'forceLoginOrgUUID', 'otelHeadersHelper'
+$script:DGChangeActions = 'Add', 'Update', 'Remove', 'Release'
+
+Update-TypeData -TypeName 'DeviceGuider.ClaudeProvisionStep' -DefaultDisplayPropertySet Command, Setting, Item, Action, Detail -Force
+Update-TypeData -TypeName 'DeviceGuider.ClaudeProvisionResult' -DefaultDisplayPropertySet Command, Setting, Item, Action, Result, Detail -Force
+
+function Read-DGJsonNode {
+    <# Parses a JSON object file into a mutable JsonObject (exact values, key order kept). $null when absent. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $text = [System.IO.File]::ReadAllText($Path)
+    if ([string]::IsNullOrWhiteSpace($text)) { return , ([System.Text.Json.Nodes.JsonObject]::new()) }
+    $node = [System.Text.Json.Nodes.JsonNode]::Parse($text, $null, $script:DGJsonReadOptions)
+    if ($node -isnot [System.Text.Json.Nodes.JsonObject]) { throw "$Path does not contain a JSON object." }
+    return , $node
+}
+
+function ConvertTo-DGCanonicalJson {
+    <# Order-independent JSON text of a node, for comparing values. #>
+    param($Node)
+    if ($null -eq $Node) { return 'null' }
+    if ($Node -is [System.Text.Json.Nodes.JsonObject]) {
+        $keys = [string[]]@(foreach ($kv in $Node) { $kv.Key })
+        [Array]::Sort($keys, [StringComparer]::Ordinal)
+        $parts = foreach ($k in $keys) { [System.Text.Json.Nodes.JsonValue]::Create($k).ToJsonString() + ':' + (ConvertTo-DGCanonicalJson $Node[$k]) }
+        return '{' + (@($parts) -join ',') + '}'
+    }
+    if ($Node -is [System.Text.Json.Nodes.JsonArray]) {
+        $parts = foreach ($v in $Node) { ConvertTo-DGCanonicalJson $v }
+        return '[' + (@($parts) -join ',') + ']'
+    }
+    return $Node.ToJsonString()
+}
+
+function Test-DGClaudeProvisionDefinition {
+    <# Validates claude.json 'provision' (structure, targets, forbidden keys, assets). Throws on the first problem. #>
+    [CmdletBinding()] param([Parameter(Mandatory)]$Config)
+    $p = $Config.provision
+    if ($null -eq $p) { return }
+    if ($p -isnot [array]) { throw "Claude configuration: 'provision' must be a list." }
+    $wsIds = @($Config.environments | ForEach-Object { [string]$_.workspace })
+    $guarded = @(if ($null -ne $Config.PSObject.Properties['guardedEnvironmentVariables']) { $Config.guardedEnvironmentVariables })
+    $assetsRoot = Join-Path (Get-DGConfigRoot) 'assets'
+    $ids = @{}; $claimed = @{}
+    foreach ($it in $p) {
+        if ($it -isnot [pscustomobject]) { throw "Claude configuration: each 'provision' item must be an object." }
+        $id = if ($null -ne $it.PSObject.Properties['id']) { [string]$it.id } else { '' }
+        if ($id -cnotmatch '^[a-z0-9][a-z0-9-]*$') { throw "Claude configuration: provision item id '$id' is missing or invalid (lowercase letters, digits, '-')." }
+        if ($ids.ContainsKey($id)) { throw "Claude configuration: duplicate provision item '$id'." }
+        $ids[$id] = $true
+        $what = "provision item '$id'"
+        if ($null -eq $it.PSObject.Properties['environments']) { throw "Claude configuration: $what has no 'environments' (`"*`" or a list of workspace ids)." }
+        $targets = if ($it.environments -is [string] -and $it.environments -eq '*') { $wsIds }
+        elseif ($it.environments -is [array] -and @($it.environments).Count -gt 0) { @($it.environments | ForEach-Object { [string]$_ }) }
+        else { throw "Claude configuration: $what 'environments' must be `"*`" or a non-empty list of workspace ids." }
+        foreach ($t in $targets) { if ($t -notin $wsIds) { throw "Claude configuration: $what targets '$t', which has no Claude environment." } }
+        if ($null -eq $it.PSObject.Properties['settings'] -or $it.settings -isnot [pscustomobject] -or @($it.settings.PSObject.Properties).Count -eq 0) {
+            throw "Claude configuration: $what needs a non-empty 'settings' object."
+        }
+        foreach ($s in $it.settings.PSObject.Properties) {
+            if ($s.Name -in $script:DGForbiddenSettings) { throw "Claude configuration: $what may not set '$($s.Name)' (credential and login settings are never provisioned)." }
+            if ($null -eq $s.Value) { throw "Claude configuration: $what sets '$($s.Name)' to null; remove the key from the item instead." }
+            if ($s.Name -eq 'env' -and $s.Value -is [pscustomobject]) {
+                foreach ($v in $s.Value.PSObject.Properties.Name) { if ($v -in $guarded) { throw "Claude configuration: $what may not set guarded variable '$v' in 'env'." } }
+            }
+            foreach ($t in $targets) {
+                $k = "$t|$($s.Name)"
+                if ($claimed.ContainsKey($k)) { throw "Claude configuration: '$($s.Name)' for '$t' is set by both '$($claimed[$k])' and '$id'." }
+                $claimed[$k] = $id
+            }
+        }
+        $json = $it.settings | ConvertTo-Json -Depth 32 -Compress
+        foreach ($m in [regex]::Matches($json, '\{assets\}/([^"''\s\\]+)')) {
+            $rel = $m.Groups[1].Value
+            if ($rel -split '/' -contains '..') { throw "Claude configuration: $what references '{assets}/$rel', which leaves the assets folder." }
+            if (-not (Test-Path -LiteralPath ([System.IO.Path]::Join($assetsRoot, $rel)) -PathType Leaf)) { throw "Claude configuration: $what references '{assets}/$rel', which is not in '$assetsRoot'." }
+        }
+    }
+}
+
+function Get-DGClaudeProvisionItem {
+    <# The provision items expanded per environment: one row per (workspace, setting). #>
+    [CmdletBinding()] param($Config = (Get-DGClaudeConfig))
+    if ($null -eq $Config.PSObject.Properties['provision'] -or $null -eq $Config.provision) { return }
+    $raw = [System.Text.Json.Nodes.JsonNode]::Parse([System.IO.File]::ReadAllText((Join-Path (Get-DGConfigRoot) 'claude.json')), $null, $script:DGJsonReadOptions)
+    $nodes = $raw['provision']
+    $envs = @(Get-DGClaudeEnvironment -Config $Config)
+    $assets = (Join-Path (Get-DGConfigRoot) 'assets').Replace('\', '/')
+    $items = @($Config.provision)
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $it = $items[$i]
+        $targets = if ($it.environments -is [string]) { @($envs.Workspace) } else { @($it.environments) }
+        $text = $nodes[$i]['settings'].ToJsonString()
+        foreach ($e in $envs | Where-Object { $_.Workspace -in $targets }) {
+            $expanded = $text.Replace('{assets}', $assets).Replace('{configDirectory}', $e.ConfigDirectory.Replace('\', '/'))
+            $settings = [System.Text.Json.Nodes.JsonNode]::Parse($expanded)
+            foreach ($kv in $settings) {
+                [pscustomobject]@{
+                    Workspace = $e.Workspace; Command = $e.Command; ConfigDirectory = $e.ConfigDirectory
+                    Item = [string]$it.id; Setting = $kv.Key
+                    DesiredText = $kv.Value.ToJsonString(); Desired = ConvertTo-DGCanonicalJson $kv.Value
+                }
+            }
+        }
+    }
+}
+
+function Get-DGClaudeProvisionStatePath { [CmdletBinding()] param() Join-Path (Join-Path (Get-DGInstallRoot) 'claude') 'provisioned.json' }
+
+function Get-DGClaudeProvisionState {
+    [CmdletBinding()] param()
+    $path = Get-DGClaudeProvisionStatePath
+    if (Test-Path -LiteralPath $path) {
+        $s = Get-Content -LiteralPath $path -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+        if ($s -and $s.ContainsKey('environments') -and $s.environments -is [hashtable]) { return $s }
+    }
+    return @{ schemaVersion = 1; environments = @{} }
+}
+
+function Get-DGClaudeProvisionPlan {
+    <#
+        Discover + Plan: compares each provisioned setting with the environment's settings.json and
+        what DeviceGuider last applied. Actions: InSync, Add, Update, Remove, Release (forget a key
+        that left the configuration but was changed by hand), Conflict, Blocked.
+    #>
+    [CmdletBinding()] param([string]$Workspace, $Config = (Get-DGClaudeConfig))
+    $desired = @(Get-DGClaudeProvisionItem -Config $Config)
+    $state = Get-DGClaudeProvisionState
+    $envs = @(Get-DGClaudeEnvironment -Config $Config)
+    if ($Workspace) { $envs = @($envs | Where-Object Workspace -eq $Workspace); if (-not $envs) { throw "No Claude environment is defined for workspace '$Workspace'." } }
+    foreach ($e in $envs) {
+        $want = @($desired | Where-Object Workspace -eq $e.Workspace)
+        $applied = if ($state.environments.ContainsKey($e.Workspace)) { $state.environments[$e.Workspace] } else { @{} }
+        if (-not $want -and $applied.Count -eq 0) { continue }
+        $path = Join-Path $e.ConfigDirectory 'settings.json'
+        $step = {
+            param($Setting, $Item, $Action, $Detail, $DesiredText, $Desired, $Current, $Applied)
+            [pscustomobject]@{
+                PSTypeName = 'DeviceGuider.ClaudeProvisionStep'
+                Workspace = $e.Workspace; Command = $e.Command; Setting = $Setting; Item = $Item; Action = $Action; Detail = $Detail
+                SettingsPath = $path; DesiredText = $DesiredText; Desired = $Desired; Current = $Current; Applied = $Applied
+            }
+        }
+        $doc = $null; $problem = $null
+        if (-not (Test-Path -LiteralPath $e.ConfigDirectory -PathType Container)) { $problem = "configuration directory missing: $($e.ConfigDirectory)" }
+        else { try { $doc = Read-DGJsonNode -Path $path } catch { $problem = "settings.json is not valid JSON ($($_.Exception.Message))" } }
+        if ($problem) {
+            foreach ($w in $want) { & $step $w.Setting $w.Item 'Blocked' $problem $w.DesiredText $w.Desired $null $null }
+            continue
+        }
+        $current = @{}
+        if ($doc) { foreach ($kv in $doc) { $current[$kv.Key] = ConvertTo-DGCanonicalJson $kv.Value } }
+        foreach ($w in $want) {
+            $cur = if ($current.ContainsKey($w.Setting)) { $current[$w.Setting] } else { $null }
+            $last = if ($applied.ContainsKey($w.Setting)) { [string]$applied[$w.Setting].value } else { $null }
+            $r = if ($cur -ceq $w.Desired) { 'InSync', '' }
+            elseif ($null -eq $cur -and $null -eq $last) { 'Add', 'not set' }
+            elseif ($null -eq $cur) { 'Conflict', 'removed from settings.json after DeviceGuider applied it' }
+            elseif ($null -ne $last -and $cur -ceq $last) { 'Update', 'configuration changed' }
+            else { 'Conflict', 'settings.json holds a different value (changed outside DeviceGuider)' }
+            & $step $w.Setting $w.Item $r[0] $r[1] $w.DesiredText $w.Desired $cur $last
+        }
+        $wantKeys = @(foreach ($w in $want) { $w.Setting })
+        foreach ($k in @($applied.Keys | Where-Object { $_ -notin $wantKeys } | Sort-Object)) {
+            $cur = if ($current.ContainsKey($k)) { $current[$k] } else { $null }
+            $last = [string]$applied[$k].value
+            $r = if ($null -ne $cur -and $cur -ceq $last) { 'Remove', 'no longer in configuration' }
+            elseif ($null -eq $cur) { 'Release', 'no longer in configuration; already absent' }
+            else { 'Release', 'no longer in configuration; changed outside DeviceGuider, left as is' }
+            & $step $k ([string]$applied[$k].item) $r[0] $r[1] $null $null $cur $last
+        }
+    }
+}
+
+function Invoke-DGClaudeProvision {
+    <#
+        dg-claude-provision: applies the provisioned settings to each Claude environment's settings.json
+        (Discover, Plan, Apply, Verify). Conflicts are skipped unless -Force; settings.json is backed up
+        to <InstallRoot>\backups\claude before every change. -WhatIf shows the plan only.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Workspace, [switch]$Force)
+    $cfg = Get-DGClaudeConfig
+    $plan = @(Get-DGClaudeProvisionPlan -Workspace $Workspace -Config $cfg)
+    if (-not $plan) { Write-Host "Nothing to provision: claude.json has no 'provision' items$(if ($Workspace) { " for '$Workspace'" })." -ForegroundColor DarkGray; return }
+    $state = Get-DGClaudeProvisionState
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $now = (Get-Date).ToString('o')
+    $results = [System.Collections.Generic.List[object]]::new()
+    $result = { param($s, $r, $d) $results.Add([pscustomobject]@{ PSTypeName = 'DeviceGuider.ClaudeProvisionResult'; Workspace = $s.Workspace; Command = $s.Command; Setting = $s.Setting; Item = $s.Item; Action = $s.Action; Result = $r; Detail = $(if ($d) { $d } else { $s.Detail }) }) }
+    $stateChanged = $false
+    foreach ($g in $plan | Group-Object Workspace) {
+        $ws = $g.Name; $steps = @($g.Group)
+        if (-not $state.environments.ContainsKey($ws)) { $state.environments[$ws] = @{} }
+        $wsState = $state.environments[$ws]
+        $write = @($steps | Where-Object { $_.Action -in 'Add', 'Update', 'Remove' -or ($_.Action -eq 'Conflict' -and $Force) })
+        $path = $steps[0].SettingsPath
+        $doWrite = $write.Count -gt 0 -and $PSCmdlet.ShouldProcess($path, "Apply $($write.Count) setting change(s) for $($steps[0].Command): $(($write.Setting) -join ', ')")
+        if ($doWrite) {
+            $doc = Read-DGJsonNode -Path $path
+            if ($null -eq $doc) { $doc = [System.Text.Json.Nodes.JsonObject]::new() }
+            else {
+                $backup = Join-Path (Join-Path (Get-DGInstallRoot) 'backups\claude') "$ws-settings-$stamp.json"
+                New-Item -ItemType Directory -Path (Split-Path -Parent $backup) -Force | Out-Null
+                Copy-Item -LiteralPath $path -Destination $backup -Force
+            }
+            foreach ($s in $write) {
+                if ($s.Action -eq 'Remove') { [void]$doc.Remove($s.Setting) }
+                else { $doc[$s.Setting] = [System.Text.Json.Nodes.JsonNode]::Parse($s.DesiredText) }
+            }
+            $tmp = "$path.tmp-$PID"
+            [System.IO.File]::WriteAllText($tmp, $doc.ToJsonString($script:DGJsonWriteOptions) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+            Move-Item -LiteralPath $tmp -Destination $path -Force
+        }
+        $record = -not $WhatIfPreference
+        foreach ($s in $steps) {
+            $changes = $s -in $write
+            switch ($s.Action) {
+                'Blocked' { & $result $s 'Blocked' $null }
+                'InSync' {
+                    if ($record -and $s.Applied -cne $s.Desired) { $wsState[$s.Setting] = @{ item = $s.Item; value = $s.Desired; appliedAt = $now }; $stateChanged = $true }
+                    & $result $s 'InSync' $null
+                }
+                'Release' {
+                    if ($record) { [void]$wsState.Remove($s.Setting); $stateChanged = $true; & $result $s 'Released' $null } else { & $result $s 'WhatIf' $null }
+                }
+                'Conflict' { if (-not $Force) { & $result $s 'Skipped' "$($s.Detail); review it, or re-run with -Force to overwrite (a backup is kept)" } }
+            }
+            if ($changes) {
+                if (-not $doWrite) { & $result $s 'WhatIf' $null; continue }
+                if ($s.Action -eq 'Remove') { [void]$wsState.Remove($s.Setting) } else { $wsState[$s.Setting] = @{ item = $s.Item; value = $s.Desired; appliedAt = $now } }
+                $stateChanged = $true
+                & $result $s 'Applied' $null
+            }
+        }
+        if ($wsState.Count -eq 0) { [void]$state.environments.Remove($ws) }
+    }
+    if ($stateChanged) {
+        $state.schemaVersion = 1
+        Write-DGJson -Path (Get-DGClaudeProvisionStatePath) -InputObject $state
+    }
+    # Verify: every applied setting must now read back as in sync.
+    $applied = @($results | Where-Object Result -eq 'Applied')
+    if ($applied) {
+        $after = @(Get-DGClaudeProvisionPlan -Workspace $Workspace -Config $cfg)
+        foreach ($r in $applied) {
+            $now2 = $after | Where-Object { $_.Workspace -eq $r.Workspace -and $_.Setting -eq $r.Setting } | Select-Object -First 1
+            $ok = if ($r.Action -eq 'Remove') { -not $now2 } else { $now2 -and $now2.Action -eq 'InSync' }
+            if (-not $ok) { $r.Result = 'VerifyFailed'; $r.Detail = "after applying: $(if ($now2) { $now2.Action } else { 'absent' })" }
+        }
+    }
+    return $results
+}
+
+#endregion
+
 #region Diagnostics
 
 Register-DGProvider -Name 'Claude' -Order 20 -Status {
@@ -802,6 +1081,21 @@ Register-DGProvider -Name 'Claude' -Order 20 -Status {
             default { New-DGCheck $area "$($e.Command) identity" FAIL ($r.Problems -join ' ') (Get-DGIdentityRemedy $r $e.Command) }
         }
     }
+    try {
+        $plan = @(Get-DGClaudeProvisionPlan -Config $cfg)
+        if (-not $plan) { New-DGCheck $area 'Provisioned settings' INFO 'none configured' }
+        foreach ($g in $plan | Group-Object Command) {
+            $steps = @($g.Group); $check = "$($g.Name) settings"
+            $blocked = @($steps | Where-Object Action -eq 'Blocked')
+            $conflict = @($steps | Where-Object Action -eq 'Conflict')
+            $pending = @($steps | Where-Object Action -in $script:DGChangeActions)
+            if ($blocked) { New-DGCheck $area $check WARN $blocked[0].Detail 'Fix the configuration directory or settings.json, then run dg-claude-provision.' }
+            elseif ($conflict) { New-DGCheck $area $check WARN "differs from configuration: $(($conflict.Setting) -join ', ')" "Review $($steps[0].SettingsPath); dg-claude-provision -Workspace $($steps[0].Workspace) -Force overwrites (a backup is kept)." }
+            elseif ($pending) { New-DGCheck $area $check WARN "pending: $(($pending | ForEach-Object { "$($_.Action.ToLowerInvariant()) $($_.Setting)" }) -join ', ')" 'dg-claude-provision' }
+            else { New-DGCheck $area $check OK "in sync: $(($steps.Setting) -join ', ')" }
+        }
+    }
+    catch { New-DGCheck $area 'Provisioned settings' FAIL $_.Exception.Message 'Fix the provision items in config/claude.json and re-run Install.ps1.' }
     $legacy = @(Get-DGClaudeLegacyPath -Config $cfg | Where-Object { Test-Path -LiteralPath $_ })
     $gate = Get-DGClaudeLegacyGate
     if ($legacy) { New-DGCheck $area 'Legacy environment' INFO "Present: $($legacy -join ', '); gate $(if ($gate.Enabled) { 'enabled' } else { 'disabled' })" }
@@ -812,5 +1106,6 @@ Register-DGProvider -Name 'Claude' -Order 20 -Status {
 
 Set-Alias -Name dg-claude-status -Value Get-DGClaudeEnvironmentStatus
 Set-Alias -Name dg-claude-enroll -Value Register-DGClaudeIdentity
+Set-Alias -Name dg-claude-provision -Value Invoke-DGClaudeProvision
 
-Export-ModuleMember -Function * -Alias dg-claude-status, dg-claude-enroll
+Export-ModuleMember -Function * -Alias dg-claude-status, dg-claude-enroll, dg-claude-provision

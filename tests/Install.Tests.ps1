@@ -122,7 +122,7 @@ Describe 'Install.ps1' {
     }
 
     It 'installs configuration assets and reports configuration drift' {
-        New-Item -ItemType Directory (Join-Path $fx.ConfigRoot 'assets') | Out-Null
+        New-Item -ItemType Directory (Join-Path $fx.ConfigRoot 'assets') -Force | Out-Null
         Set-Content (Join-Path $fx.ConfigRoot 'assets\statusline.ps1') 'Write-Output status'
         New-Item -ItemType Directory (Join-Path $fx.ConfigRoot '.git') | Out-Null
         Set-Content (Join-Path $fx.ConfigRoot '.git\HEAD') 'ref'

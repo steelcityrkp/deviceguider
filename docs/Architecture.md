@@ -147,8 +147,16 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    device-local verified identity, launchers that fail safe.
 
 8. **Configuration-driven customizations.** Engine capabilities that apply user-supplied
-   assets across devices and environments, for example provisioning a custom Claude status
-   line script from the configuration into every (or selected) Claude environment.
+   assets across devices and environments. First version (v0.3): `claude.json` `provision`
+   items and `dg-claude-provision` merge settings (for example a status line script from the
+   configuration's assets) into every or selected Claude environment; see
+   [Configuration.md](Configuration.md#provisioned-claude-settings-provision). Next: Claude
+   plugins and marketplaces, and user skills from assets; then Windows Terminal profiles per
+   Claude environment (name, icon from assets or emoji, tab colour, starting directory, launcher
+   command), written as a DeviceGuider-owned fragment file under
+   `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\DeviceGuider\` so the user's terminal
+   settings are never edited. Profile icon and tab colour leave the tab title to Claude Code,
+   which uses it for its own activity indicator.
 9. **Shared configuration layers** (later, if needed): a team definition several people
    include, under their personal configuration.
 

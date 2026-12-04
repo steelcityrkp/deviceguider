@@ -52,6 +52,7 @@ function New-DGTestSandbox {
 
     # Tests run against the shipped example configuration, which keeps the example valid.
     Copy-Item (Join-Path $script:RepoRoot 'examples\config\workspaces.json') $sb.ConfigRoot
+    Copy-Item (Join-Path $script:RepoRoot 'examples\config\assets') $sb.ConfigRoot -Recurse
     $claude = Get-Content (Join-Path $script:RepoRoot 'examples\config\claude.json') -Raw | ConvertFrom-Json
     foreach ($e in $claude.environments) {
         $e.configDirectory = Join-Path $sb.Home ($e.configDirectory -replace '^~[\\/]', '')

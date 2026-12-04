@@ -65,6 +65,7 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `claude-<ws>` | Claude Code in the workspace's own configuration directory; all native arguments are forwarded |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
+| `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
 | `tools\Inventory.ps1` | Standalone, read-only device inventory (hardware, drivers, Windows, software, dev tools, storage, data locations, sync clients, credential-store presence). Runs without DeviceGuider installed, in Windows PowerShell 5.1 or 7: [docs/Inventory.md](docs/Inventory.md) |
 | `operations\claude\RetireLegacy.ps1 -Action ...` | Audit / Archive / Gate / Ungate / Purge / Restore the legacy `~/.claude` environment. Runbook: [docs/LegacyRetirement.md](docs/LegacyRetirement.md) |
 
