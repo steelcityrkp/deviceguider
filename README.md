@@ -61,8 +61,10 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `dg-doctor` | Full diagnostics (runtime integrity, engine/configuration drift, device profile, workspaces, Claude identities, legacy state). `-SkipIdentity` avoids calling Claude |
 | `ws-status` | Workspaces on this device (`*` marks the current one) |
 | `ws-doctor` | Workspace diagnostics (missing directories, links, nesting) |
-| `ws-<id>` | Go to a workspace root |
-| `claude-<ws>` | Claude Code in the workspace's own configuration directory; all native arguments are forwarded |
+| `ws-<id>` | Go to a workspace root and switch the shell to its logins (prompt shows `[<id>]`): [docs/WorkspaceContexts.md](docs/WorkspaceContexts.md) |
+| `ws-leave` | Clear the workspace context in this shell |
+| `dg-map` | Every workspace against every service (Claude login, settings, plugins, skills, connectors, Azure, Basecamp, GitHub): wanted vs. this device, then what to do. `-Html -Open` for a local page, `-Connectors` to check claude.ai connectors |
+| `claude-<ws>` | Claude Code in the workspace's own configuration directory and context (its Azure CLI and Basecamp CLI logins); all native arguments are forwarded |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
 | `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
@@ -79,7 +81,9 @@ DeviceGuider.Profile.ps1    session loader, dot-sourced from the installed runti
 examples/config/            example configuration to copy into your own repository (also the test fixture)
 modules/DeviceGuider.Core        locations, JSON, device profile, link-aware paths, diagnostics registry
 modules/DeviceGuider.Workspaces  workspace registry, navigation, ws-status/ws-doctor
-modules/DeviceGuider.Claude      launchers, identity contracts, legacy retirement
+modules/DeviceGuider.Context     workspace definitions, contexts (ws-<id>, ws-leave), login checks
+modules/DeviceGuider.Claude      launchers, identity contracts, provisioned settings, legacy retirement
+modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid and local HTML page
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
 tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source

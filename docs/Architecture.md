@@ -142,8 +142,11 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    installer's verify step, with a known-good reference device to compare against.
 6. **Drift detection & maintenance.** Scheduled `dg-doctor`-style audits comparing actual
    to desired state, with explicit repair operations.
-7. **Further providers.** Git identity per workspace, GitHub CLI accounts, cloud CLIs, MCP
-   connectors per workspace, following the Claude provider's pattern: portable definition,
+7. **Further providers.** First version (v0.4): workspace definitions and contexts for the
+   Azure CLI and Basecamp CLI, GitHub organization checks, `ws-<id>` workspace shells and the
+   read-only `dg-map` ([WorkspaceContexts.md](WorkspaceContexts.md)). Next: git commit identity
+   per workspace, Claude plugin, marketplace and skill provisioning from the definitions. Other
+   cloud CLIs and MCP connectors per workspace, following the Claude provider's pattern: portable definition,
    device-local verified identity, launchers that fail safe.
 
 8. **Configuration-driven customizations.** Engine capabilities that apply user-supplied

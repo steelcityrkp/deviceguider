@@ -42,6 +42,9 @@ public static class MockClaude
             for (int i = 0; i < args.Length; i++) { if (i > 0) sb.Append(','); sb.Append(J(args[i])); }
             sb.Append("],\"cwd\":").Append(J(Environment.CurrentDirectory));
             sb.Append(",\"configDir\":").Append(J(configDir));
+            sb.Append(",\"workspace\":").Append(J(Environment.GetEnvironmentVariable("DG_WORKSPACE")));
+            sb.Append(",\"azureConfigDir\":").Append(J(Environment.GetEnvironmentVariable("AZURE_CONFIG_DIR")));
+            sb.Append(",\"basecampProfile\":").Append(J(Environment.GetEnvironmentVariable("BASECAMP_PROFILE")));
             sb.Append(",\"stdin\":").Append(J(stdin));
             sb.Append(",\"stdoutType\":").Append(stdoutType);
             sb.Append("}\n");

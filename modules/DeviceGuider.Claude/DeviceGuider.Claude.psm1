@@ -11,6 +11,7 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Core\DeviceGuider.Core.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Workspaces\DeviceGuider.Workspaces.psm1')
+Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Context\DeviceGuider.Context.psm1')
 
 #region Configuration
 
@@ -86,38 +87,6 @@ function Get-DGClaudeExecutable {
 #endregion
 
 #region Process environment helpers
-
-function Invoke-DGWithEnvironment {
-    <#
-        Runs ScriptBlock with process environment variables temporarily set (value) or
-        removed ($null), restoring the exact previous state afterwards - including on
-        errors and Ctrl+C.
-    #>
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][System.Collections.IDictionary]$Variables, [Parameter(Mandatory)][scriptblock]$ScriptBlock)
-    $saved = @{}
-    foreach ($k in $Variables.Keys) {
-        $saved[$k] = if (Test-Path -LiteralPath "Env:$k") { (Get-Item -LiteralPath "Env:$k").Value } else { $null }
-    }
-    try {
-        foreach ($k in $Variables.Keys) { Set-DGEnvironmentVariable -Name $k -Value $Variables[$k] }
-        & $ScriptBlock
-    }
-    finally {
-        foreach ($k in $saved.Keys) { Set-DGEnvironmentVariable -Name $k -Value $saved[$k] }
-    }
-}
-
-function Set-DGEnvironmentVariable {
-    <#
-        Sets a process environment variable, or removes it when Value is $null.
-        (PowerShell turns $null into "" for .NET string arguments, and current .NET keeps
-        empty-valued variables, so [Environment]::SetEnvironmentVariable cannot unset reliably.)
-    #>
-    param([Parameter(Mandatory)][string]$Name, [AllowNull()]$Value)   # untyped on purpose: [string] would turn $null into ''
-    if ($null -eq $Value) { Remove-Item -LiteralPath "Env:$Name" -ErrorAction SilentlyContinue }
-    else { Set-Item -LiteralPath "Env:$Name" -Value ([string]$Value) }
-}
 
 function Get-DGGuardedVariable {
     [CmdletBinding()] param($Config = (Get-DGClaudeConfig))
@@ -395,6 +364,9 @@ function Invoke-DGClaude {
             $command = $envDef.Command
             $ws = Get-DGWorkspace -Id $Workspace
             $exe = Get-DGClaudeExecutable -Config $cfg
+            # The workspace context: its own Claude, Azure CLI and Basecamp CLI logins (others cleared).
+            $contextVars = Get-DGWorkspaceContext -Id $Workspace
+            $contextVars.CLAUDE_CONFIG_DIR = $envDef.ConfigDirectory
         }
         catch { Stop-DGLaunch $command $_.Exception.Message }
 
@@ -466,7 +438,7 @@ function Invoke-DGClaude {
         $pushed = $false
         try {
             if (-not $stay) { Push-Location -LiteralPath $ws.Path -StackName DeviceGuider; $pushed = $true }
-            Invoke-DGWithEnvironment -Variables @{ CLAUDE_CONFIG_DIR = $envDef.ConfigDirectory } -ScriptBlock {
+            Invoke-DGWithEnvironment -Variables $contextVars -ScriptBlock {
                 if ($HasPipelineInput) { $pipelineBuffer | & $exe @argv }
                 else { & $exe @argv }
             }
@@ -518,6 +490,12 @@ function Set-DGClaudeGateFunction {
             if ($env:DG_ALLOW_UNQUALIFIED_CLAUDE -eq '1') {
                 $exe = Get-DGClaudeExecutable
                 if ($MyInvocation.ExpectingInput) { $input | & $exe @args } else { & $exe @args }
+                return
+            }
+            # In a workspace shell (ws-<id>), plain claude means that workspace's Claude.
+            if ($env:DG_WORKSPACE -and @(Get-DGClaudeEnvironment | Where-Object Workspace -eq $env:DG_WORKSPACE)) {
+                if ($MyInvocation.ExpectingInput) { $input | Invoke-DGClaude -Workspace $env:DG_WORKSPACE -Arguments $args -HasPipelineInput }
+                else { Invoke-DGClaude -Workspace $env:DG_WORKSPACE -Arguments $args }
                 return
             }
             $global:LASTEXITCODE = 1

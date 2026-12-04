@@ -22,6 +22,7 @@ my-deviceguider-config/
   config/            what Install.ps1 -ConfigPath points at (copied whole into the runtime)
     workspaces.json
     claude.json
+    workspaces/      optional: one definition per workspace (see WorkspaceContexts.md)
     assets/          optional: your own scripts/files that configuration references
   notes/             optional: your own runbooks, provisioning notes, decisions (not installed)
 ```
@@ -41,6 +42,12 @@ engine **or** the configuration has changed since the last install ("Source drif
 
 Rule of thumb: if two people would write it differently, it belongs in configuration. If it
 is a mechanism, it belongs in the engine.
+
+## Workspace definitions
+
+`config/workspaces/<id>.json` describes what a workspace needs (Claude connectors, plugins and
+skills; Azure directory; GitHub organizations; Basecamp account) by name and id, and switches
+those tools to per-workspace login stores. See [WorkspaceContexts.md](WorkspaceContexts.md).
 
 ## Never in configuration
 

@@ -8,7 +8,8 @@ Set-StrictMode -Version 3.0
 $script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:SavedEnv = @{}
 $script:EnvNames = 'DG_HOME', 'DG_CONFIG_ROOT', 'CLAUDE_CONFIG_DIR', 'MOCK_CLAUDE_LOG', 'MOCK_CLAUDE_EXIT', 'DG_QUIET',
-'DG_ALLOW_PROVIDER_ENV', 'DG_ALLOW_CROSS_WORKSPACE', 'DG_ALLOW_UNQUALIFIED_CLAUDE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'
+'DG_ALLOW_PROVIDER_ENV', 'DG_ALLOW_CROSS_WORKSPACE', 'DG_ALLOW_UNQUALIFIED_CLAUDE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN',
+'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE'
 
 function Get-RepoRoot { $script:RepoRoot }
 
@@ -53,6 +54,13 @@ function New-DGTestSandbox {
     # Tests run against the shipped example configuration, which keeps the example valid.
     Copy-Item (Join-Path $script:RepoRoot 'examples\config\workspaces.json') $sb.ConfigRoot
     Copy-Item (Join-Path $script:RepoRoot 'examples\config\assets') $sb.ConfigRoot -Recurse
+    # Workspace definitions: Azure login stores are rewritten to live under the sandbox's fake home.
+    New-Item -ItemType Directory -Path (Join-Path $sb.ConfigRoot 'workspaces') | Out-Null
+    foreach ($f in Get-ChildItem (Join-Path $script:RepoRoot 'examples\config\workspaces') -Filter '*.json') {
+        $d = Get-Content $f.FullName -Raw | ConvertFrom-Json
+        if ($null -ne $d.PSObject.Properties['azure']) { $d.azure | Add-Member -NotePropertyName configDirectory -NotePropertyValue (Join-Path $sb.Home ".azure-$($d.workspace)") -Force }
+        $d | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $sb.ConfigRoot "workspaces\$($f.Name)") -Encoding utf8
+    }
     $claude = Get-Content (Join-Path $script:RepoRoot 'examples\config\claude.json') -Raw | ConvertFrom-Json
     foreach ($e in $claude.environments) {
         $e.configDirectory = Join-Path $sb.Home ($e.configDirectory -replace '^~[\\/]', '')
@@ -125,7 +133,7 @@ function Clear-MockLog { param([Parameter(Mandatory)]$Sandbox) Remove-Item -Lite
 
 function Import-DGSource {
     <# Imports the source modules globally and defines the session commands. #>
-    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Claude') {
+    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Map') {
         Import-Module (Join-Path $script:RepoRoot "modules\$n\$n.psm1") -Global -Force -DisableNameChecking
     }
 }

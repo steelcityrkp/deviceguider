@@ -153,6 +153,42 @@ function Set-DGLastExitCode {
     else { $global:LASTEXITCODE = $Value }
 }
 
+#region Process environment
+
+function Invoke-DGWithEnvironment {
+    <#
+        Runs ScriptBlock with process environment variables temporarily set (value) or
+        removed ($null), restoring the exact previous state afterwards - including on
+        errors and Ctrl+C.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Variables, [Parameter(Mandatory)][scriptblock]$ScriptBlock)
+    $saved = @{}
+    foreach ($k in $Variables.Keys) {
+        $saved[$k] = if (Test-Path -LiteralPath "Env:$k") { (Get-Item -LiteralPath "Env:$k").Value } else { $null }
+    }
+    try {
+        foreach ($k in $Variables.Keys) { Set-DGEnvironmentVariable -Name $k -Value $Variables[$k] }
+        & $ScriptBlock
+    }
+    finally {
+        foreach ($k in $saved.Keys) { Set-DGEnvironmentVariable -Name $k -Value $saved[$k] }
+    }
+}
+
+function Set-DGEnvironmentVariable {
+    <#
+        Sets a process environment variable, or removes it when Value is $null.
+        (PowerShell turns $null into "" for .NET string arguments, and current .NET keeps
+        empty-valued variables, so [Environment]::SetEnvironmentVariable cannot unset reliably.)
+    #>
+    param([Parameter(Mandatory)][string]$Name, [AllowNull()]$Value)   # untyped on purpose: [string] would turn $null into ''
+    if ($null -eq $Value) { Remove-Item -LiteralPath "Env:$Name" -ErrorAction SilentlyContinue }
+    else { Set-Item -LiteralPath "Env:$Name" -Value ([string]$Value) }
+}
+
+#endregion
+
 #region Device profile
 
 function Get-DGDevicePath { [CmdletBinding()] param() Join-Path (Get-DGInstallRoot) 'device.json' }

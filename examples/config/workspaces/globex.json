@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "workspace": "globex",
+  "description": "Globex: a separate Azure directory and Basecamp account, signed in with the same person's logins.",
+  "azure": { "tenantName": "Globex" },
+  "github": { "orgs": ["globex-inc"] },
+  "basecamp": { "profile": "globex", "accountName": "Globex" }
+}

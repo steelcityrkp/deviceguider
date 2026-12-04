@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "workspace": "acme",
+  "description": "What working for Acme needs on any device, for anyone on the team. Names and ids only: no credentials, no personal emails.",
+  "claude": {
+    "connectors": ["Gmail", "QuickBooks"],
+    "marketplaces": [ { "name": "example-tools", "source": "github:example/claude-plugins" } ],
+    "plugins": ["example-cli@example-tools"],
+    "skills": []
+  },
+  "azure": {
+    "tenantId": "00000000-0000-0000-0000-00000000aaaa",
+    "tenantName": "Acme Corp",
+    "subscriptionId": "00000000-0000-0000-0000-0000000000a1",
+    "subscriptionName": "Acme-Production"
+  },
+  "github": { "orgs": ["acme-corp"] },
+  "basecamp": { "profile": "acme", "accountId": "1000001", "accountName": "Acme Corp" }
+}
