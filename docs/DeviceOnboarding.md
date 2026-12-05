@@ -7,7 +7,30 @@
 * Your configuration repository (see [Configuration.md](Configuration.md)).
 * Pester 5.5+ only to run tests (`Install-Module Pester -Scope CurrentUser -MinimumVersion 5.5.0`).
 
-## New device
+## New device: bootstrap
+
+On a freshly installed Windows device, `tools/Bootstrap.ps1` does everything below and then
+runs `dg-device`. It runs in the Windows PowerShell that comes with Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/steelcityrkp/deviceguider/main/tools/Bootstrap.ps1 -OutFile $env:TEMP\dg-bootstrap.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\dg-bootstrap.ps1 -WhatIf `
+    -ConfigRepository <your private configuration remote> -WorkspaceRoot C:\Source\Repos -ToolsPath C:\Source\Repos\<personal workspace> -Roles dev
+# then the same without -WhatIf
+```
+
+It runs these steps in order:
+1. Checks that winget is available.
+2. Installs PowerShell 7, Git and Claude Code if they are missing.
+3. Clones the engine and your configuration. If they are already there, it pulls them instead.
+   Checkouts with local changes are left alone.
+4. Runs `Install.ps1 -CreateMissingWorkspaces`.
+5. Records `-Roles` and runs `dg-device`. Windows asks once for administrator rights.
+
+Every step checks first, so re-run it after a restart or on an existing device. Signing in to
+Claude, Edge, Azure and Basecamp stays with you. The script prints those next steps at the end.
+
+## New device: by hand
 
 ```powershell
 # 1. Choose this device's workspace root; clone the engine and your configuration.

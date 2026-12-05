@@ -74,6 +74,7 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
 | `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
 | `tools\Inventory.ps1` | Standalone, read-only device inventory (hardware, drivers, Windows, software, dev tools, storage, data locations, sync clients, credential-store presence). Runs without DeviceGuider installed, in Windows PowerShell 5.1 or 7: [docs/Inventory.md](docs/Inventory.md) |
+| `tools\Bootstrap.ps1` | Sets up a freshly installed device, or updates an existing one: PowerShell 7, Git and Claude Code, the engine and configuration clones, `Install.ps1`, then `dg-device`. Safe to re-run: [docs/DeviceOnboarding.md](docs/DeviceOnboarding.md#new-device-bootstrap) |
 | `operations\claude\RetireLegacy.ps1 -Action ...` | Audit / Archive / Gate / Ungate / Purge / Restore the legacy `~/.claude` environment. Runbook: [docs/LegacyRetirement.md](docs/LegacyRetirement.md) |
 
 ## Repository layout
@@ -93,6 +94,7 @@ modules/DeviceGuider.Device      Device manifest: dg-device, dg-device-roles
 modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid and local HTML page
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
 tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
+tools/Bootstrap.ps1         new-device setup: prerequisites, clones, Install.ps1, dg-device (Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source
 docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, DeviceManifest, LegacyRetirement, Inventory
 ```

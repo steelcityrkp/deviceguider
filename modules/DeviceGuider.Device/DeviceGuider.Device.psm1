@@ -409,7 +409,7 @@ function Invoke-DGDeviceProvision {
     }
     if ($admin.Count -and -not $WhatIfPreference -and $PSCmdlet.ShouldProcess("$($admin.Count) Windows setting(s)", 'Set with administrator rights')) {
         $ok = $false; try { $ok = Invoke-DGElevatedSetting -Item $admin } catch { }
-        foreach ($r in $results | Where-Object { $_.Result -eq 'Pending' }) { $r.Result = if ($ok) { 'Set' } else { 'Failed' }; if (-not $ok) { $r.Detail = 'the elevated step was declined or failed' } }
+        foreach ($r in $results | Where-Object { $_.Result -eq 'Pending' }) { $r.Result = if ($ok) { 'Set' } else { 'Failed' }; $r.Detail = ''; if (-not $ok) { $r.Detail = 'the elevated step was declined or failed' } }
     }
     if ($PassThru) { return $results }
     Write-DGDeviceReport $results
@@ -450,8 +450,9 @@ function Write-DGDeviceReport {
     }
     $n = @($Results | Where-Object Result -in 'WouldInstall', 'WouldSet').Count
     $bad = @($Results | Where-Object Result -in 'Failed', 'Blocked', 'Check').Count
+    $done = @($Results | Where-Object Result -in 'Installed', 'Set').Count
     Write-Host ''
-    Write-Host "$(@($Results).Count) distinct items: $(@($Results | Where-Object Result -in 'OK').Count) present$(if ($n) { ", $n to install or set" })$(if ($bad) { ", $bad need attention" })" -ForegroundColor White
+    Write-Host "$(@($Results).Count) distinct items: $(@($Results | Where-Object Result -in 'OK').Count) present$(if ($done) { ", $done installed or set now" })$(if ($n) { ", $n to install or set" })$(if ($bad) { ", $bad need attention" })" -ForegroundColor White
     Write-Host ''
 }
 
