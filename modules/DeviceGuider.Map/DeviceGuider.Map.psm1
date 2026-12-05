@@ -14,6 +14,7 @@ Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Context\DeviceGuider.Con
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Claude\DeviceGuider.Claude.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Browser\DeviceGuider.Browser.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Device\DeviceGuider.Device.psm1')
+Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Health\DeviceGuider.Health.psm1')
 
 $script:DGMapServices = 'Device apps', 'Claude login', 'Claude settings', 'Claude plugins', 'Claude skills', 'Claude connectors', 'Edge profile', 'Edge extensions', 'Azure', 'Azure PowerShell', 'Basecamp', 'GitHub'
 $script:DGMapStates = [ordered]@{
@@ -140,6 +141,8 @@ function Get-DGWorkspaceMap {
     # Edge profiles: local files only, so checked in every mode.
     Test-DGEdgeWorkspace
     # Device apps ask winget, npm and dotnet: skipped with -SkipIdentity, like the logins.
+    # Device health: read from the last dg-health -Record snapshot, so it never scans here.
+    try { Test-DGHealthState } catch { & $row '(device)' 'Device health' Warn 'snapshot unreadable' $_.Exception.Message 'dg-health -Record' }
     if (-not $SkipIdentity) { try { Test-DGDeviceState } catch { & $row '(device)' 'Device apps' Warn 'manifest error' $_.Exception.Message 'Fix config/devices.json or the workspace definitions.' } }
     if (-not $SkipIdentity) { Test-DGWorkspaceContext }
     else {

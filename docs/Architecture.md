@@ -132,9 +132,13 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    device), and the backup planning that consumes it.
 2. **Data preservation & backup planning.** Inventory is not backup. Map data locations to
    backup coverage, find unprotected data, verify restorability. **Reconstruction is gated
-   on verified preservation.**
+   on verified preservation.** First version (v0.7): `dg-health`, see [DeviceHealth.md](DeviceHealth.md):
+   repositories, known folders, loose data, encryption and recovery confirmations, with a
+   "ready to reformat" verdict. Next: updates, disk, security, stability and startup checks, and
+   elevated readings in one step.
 3. **Credential recovery planning.** For each provider and account: recovery path, MFA
-   factors, where secrets live. Metadata only.
+   factors, where secrets live. Metadata only. First step (v0.7): `dg-health -Confirmed
+   AccountRecovery` records the date it was checked by hand.
 4. **Application, SDK and tooling provisioning.** Declarative desired state (winget
    manifests, SDK versions) per device role, using the same Discover/Plan/Apply/Verify
    pattern and a provider registration like the diagnostics registry. First version (v0.6):

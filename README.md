@@ -70,6 +70,8 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `dg-edge-adopt <ws> <profile>` | Assign an existing Edge profile (for example `Default`) to a workspace on this device |
 | `dg-device` | Install the apps, tools and settings this device's manifest wants and it lacks (roles + workspaces); never removes or upgrades. `-WhatIf` shows the plan: [docs/DeviceManifest.md](docs/DeviceManifest.md) |
 | `dg-device-roles <role>` | Choose this device's roles from `devices.json` (`base` is implied) |
+| `dg-health` | Would anything be lost if this device were reformatted today? Repositories, known folders, loose data, encryption, recovery confirmations; a `Ready to reformat` verdict. `-Record` saves a snapshot for `dg-map`: [docs/DeviceHealth.md](docs/DeviceHealth.md) |
+| `dg-health-config` | This device's health choices (which workspaces' repositories to check, folders to ignore) |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
 | `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
@@ -91,12 +93,13 @@ modules/DeviceGuider.Context     workspace definitions, contexts (ws-<id>, ws-le
 modules/DeviceGuider.Claude      launchers, identity contracts, provisioned settings, legacy retirement
 modules/DeviceGuider.Browser     Edge profile per workspace: edge-<ws>, dg-edge-provision, dg-edge-adopt
 modules/DeviceGuider.Device      Device manifest: dg-device, dg-device-roles
+modules/DeviceGuider.Health      Device health: dg-health, dg-health-config
 modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid and local HTML page
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
 tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
 tools/Bootstrap.ps1         new-device setup: prerequisites, clones, Install.ps1, dg-device (Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source
-docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, DeviceManifest, LegacyRetirement, Inventory
+docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, DeviceManifest, DeviceHealth, LegacyRetirement, Inventory
 ```
 
 ## Where state lives

@@ -256,7 +256,7 @@ try {
 param($Staging, $Root)
 $ErrorActionPreference = 'Stop'
 $env:DG_CONFIG_ROOT = $null
-foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Map') { Import-Module (Join-Path $Staging "modules\$n\$n.psm1") -Force }
+foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map') { Import-Module (Join-Path $Staging "modules\$n\$n.psm1") -Force }
 $null = Get-DGWorkspace -WorkspaceRoot $Root
 $null = Get-DGClaudeConfig
 $null = Get-DGWorkspaceDefinition

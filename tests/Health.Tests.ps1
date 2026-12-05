@@ -1,0 +1,181 @@
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force -DisableNameChecking
+    Import-DGSource
+
+    function Mock-HealthProbes {
+        param(
+            [object[]]$Repos = @(),
+            [string[]]$OneDrive = @('C:\Users\person\OneDrive'),
+            [hashtable]$Known = @{ Desktop = 'C:\Users\person\OneDrive\Desktop'; Documents = 'C:\Users\person\OneDrive\Documents'; Pictures = 'C:\Users\person\OneDrive\Pictures' },
+            [object[]]$Folders = @(),
+            [string]$BitLocker = 'On'
+        )
+        $script:FakeRepos = $Repos; $script:FakeOneDrive = $OneDrive; $script:FakeKnown = $Known; $script:FakeFolders = $Folders; $script:FakeBitLocker = $BitLocker
+        Mock -ModuleName DeviceGuider.Health Get-DGHealthRepository { @($script:FakeRepos | Where-Object { $_.Path -like "$Path*" }) }
+        Mock -ModuleName DeviceGuider.Health Get-DGOneDriveRoot { $script:FakeOneDrive }
+        Mock -ModuleName DeviceGuider.Health Get-DGKnownFolder { $script:FakeKnown }
+        Mock -ModuleName DeviceGuider.Health Get-DGLooseFolderCandidate { @($script:FakeFolders | ForEach-Object Path) }
+        Mock -ModuleName DeviceGuider.Health Get-DGFolderSize { $script:FakeFolders | Where-Object Path -eq $Path }
+        Mock -ModuleName DeviceGuider.Health Get-DGBitLockerProtection { $script:FakeBitLocker }
+    }
+    function Get-Check([object[]]$Checks, [string]$Name) { $Checks | Where-Object Check -eq $Name }
+    function Confirm-All { Confirm-DGHealthItem -Name RecoveryKey; Confirm-DGHealthItem -Name AccountRecovery }
+}
+
+Describe 'Device health settings' {
+    BeforeEach { $script:sb = New-DGTestSandbox }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'checks no repositories until workspaces are chosen' {
+        (Get-DGHealthSetting).RepoWorkspaces.Count | Should -Be 0
+        Mock-HealthProbes
+        (Get-Check (Get-DGHealthCheck) 'Repositories').Status | Should -Be 'INFO'
+        Should -Invoke -ModuleName DeviceGuider.Health Get-DGHealthRepository -Times 0
+    }
+    It 'records choices in device.json and refuses unknown workspaces' {
+        $s = Set-DGHealthSetting -RepoWorkspaces acme -IgnoreLoose (Join-Path $sb.Root 'media') -LooseMinimumMB 500
+        $s.RepoWorkspaces | Should -Be @('acme')
+        $s.LooseMinimumMB | Should -Be 500
+        (Get-Content (Join-Path $sb.DGHome 'device.json') -Raw | ConvertFrom-Json).health.looseIgnore | Should -Be @((Join-Path $sb.Root 'media'))
+        { Set-DGHealthSetting -RepoWorkspaces nowhere } | Should -Throw '*Unknown workspace*'
+        Set-DGHealthSetting -RepoWorkspaces @() | Select-Object -ExpandProperty RepoWorkspaces | Should -BeNullOrEmpty
+    }
+    It 'refuses an unknown health field' {
+        $p = Join-Path $sb.DGHome 'device.json'
+        $d = Get-Content $p -Raw | ConvertFrom-Json
+        $d | Add-Member -NotePropertyName health -NotePropertyValue @{ colour = 1 }
+        $d | ConvertTo-Json -Depth 5 | Set-Content $p -Encoding utf8
+        { Get-DGHealthSetting } | Should -Throw '*unknown field*'
+    }
+}
+
+Describe 'Device health checks' {
+    BeforeEach { $script:sb = New-DGTestSandbox; Set-DGHealthSetting -RepoWorkspaces acme | Out-Null }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'is ready to reformat when everything is safe and confirmed' {
+        Mock-HealthProbes -Repos @([pscustomobject]@{ Name = 'app'; Path = (Join-Path $sb.WorkspaceRoot 'Acme\app'); Changed = 0; Unpushed = 0 })
+        Confirm-All
+        $c = Get-DGHealthCheck
+        @($c | Where-Object Status -in 'WARN', 'FAIL') | Should -BeNullOrEmpty
+        (Get-Check $c 'Repositories (acme)').Detail | Should -Be '1 repositories, all pushed'
+        (Get-Check $c 'Ready to reformat').Status | Should -Be 'OK'
+    }
+    It 'names repositories with uncommitted, unpushed or no upstream' {
+        $acme = Join-Path $sb.WorkspaceRoot 'Acme'
+        Mock-HealthProbes -Repos @(
+            [pscustomobject]@{ Name = 'a'; Path = "$acme\a"; Changed = 3; Unpushed = 0 }
+            [pscustomobject]@{ Name = 'b'; Path = "$acme\b"; Changed = 0; Unpushed = 2 }
+            [pscustomobject]@{ Name = 'c'; Path = "$acme\c"; Changed = 0; Unpushed = -1 }
+            [pscustomobject]@{ Name = 'd'; Path = "$acme\d"; Changed = 0; Unpushed = 0 })
+        Confirm-All
+        $c = Get-DGHealthCheck
+        $r = Get-Check $c 'Repositories (acme)'
+        $r.Status | Should -Be 'WARN'
+        $r.Detail | Should -BeLike '3 of 4 not safe: a (3 uncommitted); b (2 unpushed); c (no upstream)'
+        (Get-Check $c 'Ready to reformat').Detail | Should -Be 'no: Repositories (acme)'
+    }
+    It 'only scans the chosen workspaces' {
+        Mock-HealthProbes
+        $null = Get-DGHealthCheck
+        Should -Invoke -ModuleName DeviceGuider.Health Get-DGHealthRepository -Times 1 -Exactly -ParameterFilter { $Path -eq (Join-Path $sb.WorkspaceRoot 'Acme') }
+    }
+    It 'warns about known folders outside OneDrive, and when OneDrive is missing' {
+        Mock-HealthProbes -Known @{ Desktop = 'C:\Users\person\OneDrive\Desktop'; Documents = 'C:\Users\person\Documents'; Pictures = 'C:\Users\person\Pictures' }
+        (Get-Check (Get-DGHealthCheck) 'Known folders').Detail | Should -BeLike 'not in OneDrive: *'
+        (Get-Check (Get-DGHealthCheck) 'Known folders').Detail | Should -Not -BeLike '*Desktop*'
+        Mock-HealthProbes -OneDrive @()
+        (Get-Check (Get-DGHealthCheck) 'Known folders').Detail | Should -BeLike 'OneDrive is not signed in*'
+    }
+    It 'reports recent, large folders outside backups, and skips ignored, old, small and workspace folders' {
+        $now = Get-Date
+        $ignored = Join-Path $sb.Root 'ignored'
+        Set-DGHealthSetting -IgnoreLoose $ignored | Out-Null
+        Mock-HealthProbes -Folders @(
+            [pscustomobject]@{ Path = 'C:\Projects'; SizeMB = 2048; Newest = $now.AddDays(-3); Partial = $false }
+            [pscustomobject]@{ Path = 'C:\Huge'; SizeMB = 90000; Newest = $now.AddDays(-1); Partial = $true }
+            [pscustomobject]@{ Path = 'C:\Old'; SizeMB = 5000; Newest = $now.AddDays(-400); Partial = $false }
+            [pscustomobject]@{ Path = 'C:\Small'; SizeMB = 20; Newest = $now; Partial = $false }
+            [pscustomobject]@{ Path = $ignored; SizeMB = 5000; Newest = $now; Partial = $false }
+            [pscustomobject]@{ Path = $sb.Root; SizeMB = 5000; Newest = $now; Partial = $false })   # contains the workspace root
+        $r = Get-Check (Get-DGHealthCheck) 'Loose data'
+        $r.Status | Should -Be 'WARN'
+        $r.Detail | Should -BeLike '2 folder(s)*C:\Projects (2048 MB*C:\Huge (at least 90000 MB*'
+        $r.Detail | Should -Not -BeLike '*C:\Old*'
+        $r.Detail | Should -Not -BeLike "*$ignored*"
+    }
+    It 'reads encryption and needs the recovery key only when encrypted' -TestCases @(
+        @{ BitLocker = 'On'; Status = 'OK'; Key = 'WARN' }
+        @{ BitLocker = 'Suspended'; Status = 'WARN'; Key = 'WARN' }
+        @{ BitLocker = 'Off'; Status = 'WARN'; Key = 'INFO' }
+        @{ BitLocker = 'Unknown'; Status = 'INFO'; Key = 'WARN' }
+    ) {
+        param($BitLocker, $Status, $Key)
+        Mock-HealthProbes -BitLocker $BitLocker
+        $c = Get-DGHealthCheck
+        (Get-Check $c 'Drive encryption (C:)').Status | Should -Be $Status
+        (Get-Check $c 'Recovery key saved').Status | Should -Be $Key
+    }
+    It 'records confirmations as dates only, and warns when they are over a year old' {
+        Mock-HealthProbes
+        Confirm-DGHealthItem -Name RecoveryKey
+        $file = Join-Path $sb.DGHome 'state\health\confirmations.json'
+        (Get-Content $file -Raw | ConvertFrom-Json).PSObject.Properties.Name | Should -Be @('RecoveryKey')
+        (Get-Check (Get-DGHealthCheck) 'Recovery key saved').Status | Should -Be 'OK'
+        (Get-Check (Get-DGHealthCheck) 'Account recovery').Detail | Should -Be 'never confirmed'
+        @{ RecoveryKey = (Get-Date).AddDays(-400).ToString('yyyy-MM-dd') } | ConvertTo-Json | Set-Content $file -Encoding utf8
+        (Get-Check (Get-DGHealthCheck) 'Recovery key saved').Detail | Should -BeLike '*over a year ago'
+        { Confirm-DGHealthItem -Name Password } | Should -Throw '*Unknown confirmation*'
+    }
+    It 'keeps the verdict independent of encryption being off' {
+        Mock-HealthProbes -BitLocker 'Off'
+        Confirm-All
+        (Get-Check (Get-DGHealthCheck) 'Ready to reformat').Status | Should -Be 'OK'
+    }
+}
+
+Describe 'Device health snapshots, dg-map and dg-doctor' {
+    BeforeEach { $script:sb = New-DGTestSandbox }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'shows "not checked yet" before any snapshot' {
+        (Test-DGHealthState).Summary | Should -Be 'not checked yet'
+        $d = @(& (Get-DGProvider | Where-Object Name -eq 'Health').Doctor)
+        ($d | Where-Object Check -eq 'Last check').Status | Should -Be 'INFO'
+        ($d | Where-Object Check -eq 'Settings').Detail | Should -BeLike '*none chosen'
+    }
+    It 'records check results only, and reports them in dg-map' {
+        Mock-HealthProbes -BitLocker 'Off'
+        dg-health -Record -PassThru | Out-Null
+        $snap = Get-DGHealthSnapshot
+        $snap | Should -Not -BeNullOrEmpty
+        $snap.Checks[0].PSObject.Properties.Name | Should -Be @('area', 'check', 'status', 'detail')
+        $row = Test-DGHealthState
+        $row.Workspace | Should -Be '(device)'
+        $row.State | Should -Be 'Warn'
+        $row.Detail | Should -BeLike '*Account recovery*'
+        @(Get-DGWorkspaceMap -SkipIdentity | Where-Object Service -eq 'Device health').Count | Should -Be 1
+    }
+    It 'keeps only the newest 26 snapshots' {
+        $dir = Join-Path $sb.DGHome 'state\health\snapshots'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        1..30 | ForEach-Object { @{ schemaVersion = 1; taken = '2026-01-01T00:00:00'; checks = @() } | ConvertTo-Json | Set-Content (Join-Path $dir ('2026-01-{0:d2}-000000.json' -f $_)) }
+        Mock-HealthProbes
+        $null = Save-DGHealthSnapshot -Checks @(Get-DGHealthCheck)
+        @(Get-ChildItem $dir -Filter *.json).Count | Should -Be 26
+    }
+    It 'warns in dg-map when the newest snapshot is old' {
+        $dir = Join-Path $sb.DGHome 'state\health\snapshots'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @{ schemaVersion = 1; taken = (Get-Date).AddDays(-45).ToString('o'); checks = @(@{ area = 'Verdict'; check = 'Ready to reformat'; status = 'OK'; detail = 'yes' }) } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir '2026-01-01-000000.json')
+        (Test-DGHealthState).Summary | Should -Be 'check is old'
+    }
+    It '-Confirmed records without running the checks; -WhatIf records nothing' {
+        Mock-HealthProbes
+        dg-health -Confirmed RecoveryKey -WhatIf
+        Test-Path (Join-Path $sb.DGHome 'state\health\confirmations.json') | Should -BeFalse
+        dg-health -Confirmed RecoveryKey
+        (Get-DGHealthConfirmation).ContainsKey('RecoveryKey') | Should -BeTrue
+        Should -Invoke -ModuleName DeviceGuider.Health Get-DGBitLockerProtection -Times 0
+    }
+}
