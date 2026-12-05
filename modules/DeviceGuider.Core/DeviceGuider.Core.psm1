@@ -332,9 +332,16 @@ function Test-DGInstallation {
         else { New-DGCheck $area 'Runtime integrity' OK "$(@($manifest.files).Count) files verified" }
 
         # Drift: compare each installed file with where it came from (engine repo or configuration folder).
-        $roots = @($manifest.sourcePath) + @(if ($null -ne $manifest.PSObject.Properties['configPath']) { $manifest.configPath })
+        $layers = @(if ($null -ne $manifest.PSObject.Properties['layers']) { $manifest.layers | Where-Object { $null -ne $_ } })
+        foreach ($l in $layers) { New-DGCheck $area "Configuration layer $($l.name)" INFO "$(@($l.workspaces) -join ', ') from $($l.path)$(if ($l.commit) { " ($($l.commit))" })" }
+        $roots = @($manifest.sourcePath) + @(if ($null -ne $manifest.PSObject.Properties['configPath']) { $manifest.configPath }) + @($layers | ForEach-Object { $_.path })
         if (@($roots | Where-Object { $_ -and (Test-Path -LiteralPath $_) }).Count -eq @($roots).Count) {
             $drift = foreach ($f in $manifest.files) {
+                if ($null -ne $f.PSObject.Properties['inputs']) {
+                    # Composed from a configuration layer and your own definition: compare each input.
+                    foreach ($in in @($f.inputs)) { if (-not (Test-Path -LiteralPath $in.path) -or (Get-FileHash -LiteralPath $in.path -Algorithm SHA256).Hash -ne $in.sha256) { $f.path; break } }
+                    continue
+                }
                 $sp = if ($null -ne $f.PSObject.Properties['source']) { $f.source } else { Join-Path $manifest.sourcePath $f.path }
                 if (-not (Test-Path -LiteralPath $sp) -or (Get-FileHash -LiteralPath $sp -Algorithm SHA256).Hash -ne $f.sha256) { $f.path }
             }

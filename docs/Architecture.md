@@ -169,8 +169,10 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\DeviceGuider\` so the user's terminal
    settings are never edited. Profile icon and tab colour leave the tab title to Claude Code,
    which uses it for its own activity indicator.
-9. **Shared configuration layers** (later, if needed): a team definition several people
-   include, under their personal configuration.
+9. **Shared configuration layers.** First version (v0.9): `layers.json` composes shared
+   workspace definitions (a team's repository) under a person's own configuration at install time,
+   with drift reported per input ([Configuration.md](Configuration.md#configuration-layers-layersjson)).
+   Next: layered device roles and assets.
 
 Expected structure growth: `modules/DeviceGuider.Inventory`, `modules/DeviceGuider.Backup`,
 `operations/<area>/`, and a standalone `tools/Inventory.ps1` that does not import the runtime.

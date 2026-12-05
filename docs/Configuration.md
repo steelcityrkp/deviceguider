@@ -140,6 +140,39 @@ settings, so a repository that defines its own status line keeps it.
 ## Sharing with others
 
 Each person keeps their own configuration repository and installs the same engine. Nothing in
-one person's configuration or device state is needed by anyone else. Shared configuration
-layers (for example a team definition several people include) are a possible future feature;
-today, copy what you want to share.
+one person's configuration or device state is needed by anyone else.
+
+### Configuration layers (`layers.json`)
+
+When several people work for the same organization, its workspace definition can be shared
+instead of copied. These parts are the same for everyone:
+- its Azure tenant, GitHub organizations and Basecamp account;
+- its Claude connectors and plugins;
+- its device items.
+
+The organization keeps them in a **layer**: a folder (normally its own repository) with
+`workspaces/<id>.json` files. Each person adds the layer to their own configuration:
+
+```json
+// config/layers.json in your own configuration repository
+{
+  "schemaVersion": 1,
+  "layers": [
+    { "name": "acme", "path": "..\\..\\acme-deviceguider-shared\\config", "workspaces": ["acme"] }
+  ]
+}
+```
+
+- **`path`:** relative to your `config` folder, absolute, or starting with `~`. Clone the layer's
+  repository first.
+- **`workspaces`:** which of the layer's definitions you use. Each must be in your own
+  `workspaces.json`. Where a workspace lives on your devices stays your choice. A workspace can
+  come from one layer only.
+- **Your own sections on top:** if you also have `workspaces/<id>.json`, each section in it
+  (for example `device` or `browser`) **replaces** the layer's section of the same name. Sections
+  you don't write come from the layer.
+- **When it's applied:** `Install.ps1` composes the definitions when it installs. Install again
+  after pulling a layer's changes. `dg-doctor` lists the layers, and its *Source drift* check
+  warns when a layer or your own file has changed since the last install.
+- **Same rules as your own configuration:** a layer holds no credentials (Install refuses one
+  that seems to), only names and ids.

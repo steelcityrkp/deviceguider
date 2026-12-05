@@ -137,6 +137,51 @@ Describe 'Install.ps1' {
         & $doctor $fx.InstallRoot | Should -Be 'WARN'
     }
 
+    It 'composes workspace definitions from a configuration layer, with your own sections on top' {
+        # A team layer: shared globex and acme definitions in another folder (normally another repository).
+        $layer = Join-Path $fx.Root 'team\config'
+        New-Item -ItemType Directory (Join-Path $layer 'workspaces') -Force | Out-Null
+        $acme = Get-Content (Join-Path $fx.ConfigRoot 'workspaces\acme.json') -Raw | ConvertFrom-Json
+        $acme.description = 'Shared by the team'
+        $acme | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $layer 'workspaces\acme.json')
+        $globex = Get-Content (Join-Path $fx.ConfigRoot 'workspaces\globex.json') -Raw | ConvertFrom-Json
+        $globex | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $layer 'workspaces\globex.json')
+        # Personally: globex only from the layer; acme overrides just its device section.
+        Remove-Item (Join-Path $fx.ConfigRoot 'workspaces\globex.json')
+        @{ schemaVersion = 1; workspace = 'acme'; device = @{ items = @(@{ kind = 'winget'; id = 'Mine.Tool' }) } } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $fx.ConfigRoot 'workspaces\acme.json')
+        @{ schemaVersion = 1; layers = @(@{ name = 'team'; path = '..\team\config'; workspaces = @('acme', 'globex') }) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $fx.ConfigRoot 'layers.json')
+        # The fixture's config folder is the sandbox 'config'; the layer path is relative to it.
+        Move-Item (Join-Path $fx.Root 'team') (Join-Path $fx.Root 'team-tmp'); New-Item -ItemType Directory (Join-Path $fx.Root 'team') | Out-Null
+        Move-Item (Join-Path $fx.Root 'team-tmp\config') (Join-Path $fx.Root 'team\config'); Remove-Item (Join-Path $fx.Root 'team-tmp')
+
+        Invoke-Install $fx
+        $rt = Join-Path $fx.InstallRoot 'runtime\config\workspaces'
+        $a = Get-Content (Join-Path $rt 'acme.json') -Raw | ConvertFrom-Json
+        $a.description | Should -Be 'Shared by the team'
+        $a.device.items.id | Should -Be @('Mine.Tool')
+        $a.azure.tenantName | Should -Be 'Acme Corp'
+        Test-Path (Join-Path $rt 'globex.json') | Should -BeTrue
+
+        $doctor = { param($r, $check) pwsh -NoProfile -Command "`$env:DG_HOME='$r'; . '$r\runtime\DeviceGuider.Profile.ps1'; (Invoke-DGDoctor -PassThru -SkipIdentity | Where-Object Check -eq '$check') | ForEach-Object { `$_.Status + ': ' + `$_.Detail }" }
+        & $doctor $fx.InstallRoot 'Source drift' | Should -BeLike 'OK*'
+        & $doctor $fx.InstallRoot 'Configuration layer team' | Should -BeLike 'INFO: acme, globex from *team\config*'
+        Add-Content (Join-Path $fx.Root 'team\config\workspaces\globex.json') ' '
+        & $doctor $fx.InstallRoot 'Source drift' | Should -BeLike 'WARN*globex.json*'
+    }
+
+    It 'refuses an invalid configuration layer' -TestCases @(
+        @{ Layers = @{ schemaVersion = 1; layers = @(@{ name = 'team'; path = '..\nowhere'; workspaces = @('acme') }) }; Error = '*folder not found*' }
+        @{ Layers = @{ schemaVersion = 1; layers = @(@{ name = 'team'; path = '.'; workspaces = @('mars') }) }; Error = '*not in your workspaces.json*' }
+        @{ Layers = @{ schemaVersion = 1; layers = @(@{ name = 'Team'; path = '.'; workspaces = @('acme') }) }; Error = '*lowercase*' }
+        @{ Layers = @{ schemaVersion = 1; layers = @(@{ name = 'a'; path = '.'; workspaces = @('acme') }, @{ name = 'b'; path = '.'; workspaces = @('acme') }) }; Error = '*two layers*' }
+        @{ Layers = @{ schemaVersion = 2 }; Error = '*schemaVersion*' }
+    ) {
+        param($Layers, $Error)
+        $Layers | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $fx.ConfigRoot 'layers.json')
+        { Invoke-Install $fx } | Should -Throw $Error
+        Test-Path (Join-Path $fx.InstallRoot 'runtime') | Should -BeFalse
+    }
+
     It 'makes no changes with -WhatIf' {
         Invoke-Install $fx @{ WhatIf = $true }
         Test-Path (Join-Path $fx.InstallRoot 'runtime') | Should -BeFalse

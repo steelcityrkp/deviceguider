@@ -180,6 +180,39 @@ if ($secretHits) {
 }
 
 $workspaces = @((Read-Json (Join-Path $ConfigPath 'workspaces.json')).workspaces)
+
+# Configuration layers (layers.json): shared workspace definitions maintained elsewhere (for example a
+# team's repository), composed into the installed configuration. A section in your own definition
+# replaces the layer's section of the same name.
+$layers = @()
+$layersFile = Join-Path $ConfigPath 'layers.json'
+if (Test-Path -LiteralPath $layersFile -PathType Leaf) {
+    $lj = Read-Json $layersFile
+    if ($null -eq $lj.PSObject.Properties['schemaVersion'] -or $lj.schemaVersion -ne 1) { throw "layers.json: unsupported or missing schemaVersion (expected 1)." }
+    foreach ($k in $lj.PSObject.Properties.Name) { if ($k -notin 'schemaVersion', 'description', 'layers') { throw "layers.json: unknown field '$k'." } }
+    $taken = @{}
+    foreach ($l in @($lj.layers | Where-Object { $null -ne $_ })) {
+        foreach ($k in $l.PSObject.Properties.Name) { if ($k -notin 'name', 'path', 'workspaces', 'description') { throw "layers.json: unknown field '$k' in a layer." } }
+        $ln = [string]$l.name
+        if ($ln -cnotmatch '^[a-z][a-z0-9-]*$') { throw "layers.json: layer name '$ln' must be lowercase letters, digits and '-'." }
+        if (-not $l.PSObject.Properties['path'] -or -not $l.path) { throw "layers.json: layer '$ln' needs a 'path'." }
+        $lp = [Environment]::ExpandEnvironmentVariables([string]$l.path)
+        if ($lp -eq '~' -or $lp -match '^~[\\/]') { $lp = Join-Path $HOME $lp.Substring([Math]::Min(2, $lp.Length)) }
+        $lp = [System.IO.Path]::GetFullPath($lp, $ConfigPath).TrimEnd('\', '/')
+        if (-not (Test-Path -LiteralPath $lp -PathType Container)) { throw "layers.json: layer '$ln' folder not found: $lp (clone its repository first)." }
+        if (@(Get-ChildItem -LiteralPath $lp -Recurse -File -Force -Filter '*.json' | Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } |
+                    Select-String -Pattern '"(accessToken|refreshToken|apiKey|oauthAccount)"' -List)) { throw "Configuration layer '$ln' ($lp) appears to contain credentials. DeviceGuider configuration must never hold secrets." }
+        $lws = @($l.workspaces | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        if (-not $lws) { throw "layers.json: layer '$ln' lists no 'workspaces'." }
+        foreach ($w in $lws) {
+            if ($w -notin @($workspaces | ForEach-Object { [string]$_.id })) { throw "layers.json: layer '$ln' workspace '$w' is not in your workspaces.json." }
+            if ($taken.ContainsKey($w)) { throw "layers.json: workspace '$w' comes from two layers ('$($taken[$w])' and '$ln')." }
+            if (-not (Test-Path -LiteralPath (Join-Path $lp "workspaces\$w.json") -PathType Leaf)) { throw "Configuration layer '$ln' has no workspaces\$w.json ($lp)." }
+            $taken[$w] = $ln
+        }
+        $layers += [pscustomobject]@{ Name = $ln; Path = $lp; Workspaces = $lws }
+    }
+}
 $claudeCfg = Read-Json (Join-Path $ConfigPath 'claude.json')
 $rootExists = Test-Path -LiteralPath $WorkspaceRoot -PathType Container
 $missingWs = @($workspaces | Where-Object { -not (Test-Path -LiteralPath ([System.IO.Path]::Join($WorkspaceRoot, $_.directory)) -PathType Container) })
@@ -202,6 +235,7 @@ if (-not $rootExists -and -not $CreateMissingWorkspaces) { throw "Workspace root
 $plan = [System.Collections.Generic.List[string]]::new()
 $plan.Add("Install runtime v$version to $Runtime" + $(if ($installedVersion) { " (replacing v$installedVersion, kept as runtime.previous)" } else { '' }))
 $plan.Add("Configuration from $ConfigPath" + $(if ($existingConfig -and $existingConfig -ne $ConfigPath) { " (was $existingConfig)" } else { '' }))
+foreach ($l in $layers) { $plan.Add("Configuration layer '$($l.Name)' from $($l.Path): $($l.Workspaces -join ', ')") }
 $plan.Add("Device profile $DevicePath : workspaceRoot = $WorkspaceRoot" + $(if ($existingRoot -and $existingRoot -ne $WorkspaceRoot) { " (was $existingRoot)" } else { '' }))
 if (-not $rootExists) { $plan.Add("Create workspace root $WorkspaceRoot") }
 foreach ($w in $missingWs) {
@@ -234,10 +268,34 @@ try {
         New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
         Copy-Item -LiteralPath $f.FullName -Destination $dest
     }
+    # Compose layered workspace definitions: the layer's file, then your own sections on top.
+    $composed = @{}
+    foreach ($l in $layers) {
+        foreach ($w in $l.Workspaces) {
+            $layerFile = Join-Path $l.Path "workspaces\$w.json"
+            $mine = Join-Path $ConfigPath "workspaces\$w.json"
+            $def = Read-Json $layerFile
+            if ($null -eq $def.PSObject.Properties['workspace'] -or [string]$def.workspace -ne $w) { throw "Configuration layer '$($l.Name)': workspaces\$w.json must say ""workspace"": ""$w""." }
+            $inputs = @($layerFile)
+            if (Test-Path -LiteralPath $mine -PathType Leaf) {
+                foreach ($p in (Read-Json $mine).PSObject.Properties) { if ($p.Name -ne 'schemaVersion') { $def | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force } }
+                $inputs += $mine
+            }
+            New-Item -ItemType Directory -Path (Join-Path $stagedConfig 'workspaces') -Force | Out-Null
+            Write-Json (Join-Path $stagedConfig "workspaces\$w.json") $def
+            $composed["config\workspaces\$w.json"] = $inputs
+        }
+    }
     $files = Get-ChildItem -LiteralPath $staging -Recurse -File | Sort-Object FullName | ForEach-Object {
         $rel = [System.IO.Path]::GetRelativePath($staging, $_.FullName)
         $origin = if ($rel -like 'config\*') { Join-Path $ConfigPath $rel.Substring(7) } else { Join-Path $Source $rel }
-        [ordered]@{ path = $rel; source = $origin; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+        $entry = [ordered]@{ path = $rel; source = $origin; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+        if ($composed.ContainsKey($rel)) {
+            # Composed from several files: drift is judged on each input.
+            $entry.source = $composed[$rel][0]
+            $entry.inputs = @($composed[$rel] | ForEach-Object { [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash } })
+        }
+        $entry
     }
     function Get-CommitLabel([string]$Dir) {
         if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { return $null }
@@ -250,6 +308,7 @@ try {
             schemaVersion = 1; version = $version; installedAt = (Get-Date).ToString('o')
             sourcePath = $Source; sourceCommit = Get-CommitLabel $Source
             configPath = $ConfigPath; configCommit = Get-CommitLabel $ConfigPath
+            layers = @($layers | ForEach-Object { [ordered]@{ name = $_.Name; path = $_.Path; commit = Get-CommitLabel $_.Path; workspaces = @($_.Workspaces) } })
             files = @($files)
         })
     $validate = @'
