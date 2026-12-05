@@ -68,6 +68,8 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `edge-<ws> [url]` | Microsoft Edge in the workspace's own profile (its own sign-ins to claude.ai, Basecamp, the Azure portal...), at its start page or the given address: [docs/BrowserProfiles.md](docs/BrowserProfiles.md) |
 | `dg-edge-provision` | Create missing workspace Edge profiles (named), their start pages and Start menu shortcuts; never changes an existing profile. `-WhatIf` shows the plan |
 | `dg-edge-adopt <ws> <profile>` | Assign an existing Edge profile (for example `Default`) to a workspace on this device |
+| `dg-device` | Install the apps, tools and settings this device's manifest wants and it lacks (roles + workspaces); never removes or upgrades. `-WhatIf` shows the plan: [docs/DeviceManifest.md](docs/DeviceManifest.md) |
+| `dg-device-roles <role>` | Choose this device's roles from `devices.json` (`base` is implied) |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
 | `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
@@ -87,11 +89,12 @@ modules/DeviceGuider.Workspaces  workspace registry, navigation, ws-status/ws-do
 modules/DeviceGuider.Context     workspace definitions, contexts (ws-<id>, ws-leave), login checks
 modules/DeviceGuider.Claude      launchers, identity contracts, provisioned settings, legacy retirement
 modules/DeviceGuider.Browser     Edge profile per workspace: edge-<ws>, dg-edge-provision, dg-edge-adopt
+modules/DeviceGuider.Device      Device manifest: dg-device, dg-device-roles
 modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid and local HTML page
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
 tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source
-docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, LegacyRetirement, Inventory
+docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, DeviceManifest, LegacyRetirement, Inventory
 ```
 
 ## Where state lives

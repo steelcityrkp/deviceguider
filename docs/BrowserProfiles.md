@@ -64,18 +64,14 @@ is opened and lists it under that name in its profile menu. Edge can be running 
 `Local State` (Edge's list of profiles) is only read: for names, and whether a profile is signed in
 to Edge (not which account).
 
-## New tab and start pages (by hand, once per profile)
+## New tab and start pages (open question)
 
-Edge offers a custom new tab address only through policy, which applies to every profile and
-marks Edge as managed. So these are set by hand in each profile (Edge sync carries them to other
-devices for a signed-in profile):
-
-1. `edge-<ws> edge://settings/startHomeNTP`
-2. **When Edge starts**: *Open these pages* → the workspace's start page
-   (`file:///<%LOCALAPPDATA%>/DeviceGuider/browser/start-<ws>.html`).
-3. **Show home button** on, set to the same address.
-4. On a new tab, the gear icon → turn **Content** off (or choose the *Focused* layout) to remove
-   the feed.
+`edge-<ws>` opens the workspace's start page
+(`%LOCALAPPDATA%\DeviceGuider\browser\start-<ws>.html`). Edge offers a custom new tab address
+only through policy, which applies to every profile and marks Edge as managed. Per-profile
+startup and home pages are protected preferences that cannot be written from outside Edge, and
+the settings layout varies between Edge versions. Making the start page each profile's new tab or
+home page is not solved yet.
 
 ## Renaming a profile
 

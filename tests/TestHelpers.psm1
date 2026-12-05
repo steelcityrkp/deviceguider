@@ -135,7 +135,7 @@ function Clear-MockLog { param([Parameter(Mandatory)]$Sandbox) Remove-Item -Lite
 
 function Import-DGSource {
     <# Imports the source modules globally and defines the session commands. #>
-    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Map') {
+    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Map') {
         Import-Module (Join-Path $script:RepoRoot "modules\$n\$n.psm1") -Global -Force -DisableNameChecking
     }
 }

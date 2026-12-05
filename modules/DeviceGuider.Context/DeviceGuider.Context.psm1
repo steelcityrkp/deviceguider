@@ -46,9 +46,14 @@ function Get-DGWorkspaceDefinition {
         if ($ws -ne $f.BaseName) { throw "${what}: 'workspace' must be '$($f.BaseName)' (the file name)." }
         if ($ws -notin $wsIds) { throw "${what}: workspace '$ws' is not in workspaces.json." }
         foreach ($p in $j.PSObject.Properties.Name) {
-            if ($p -notin 'schemaVersion', 'workspace', 'description', 'claude', 'azure', 'github', 'basecamp', 'browser') { throw "${what}: unknown section '$p'." }
+            if ($p -notin 'schemaVersion', 'workspace', 'description', 'claude', 'azure', 'github', 'basecamp', 'browser', 'device') { throw "${what}: unknown section '$p'." }
         }
-        $claude = $null; $azure = $null; $github = $null; $basecamp = $null; $browser = $null
+        $claude = $null; $azure = $null; $github = $null; $basecamp = $null; $browser = $null; $device = $null
+        if ($null -ne ($dv = Get-DGDefinitionProp $j 'device')) {
+            # Items are validated by DeviceGuider.Device (the device manifest), which owns their kinds.
+            foreach ($p in @($dv.PSObject.Properties | ForEach-Object { $_.Name })) { if ($p -ne 'items') { throw "${what}: unknown device setting '$p'." } }
+            $device = [pscustomobject]@{ Items = @(Get-DGDefinitionProp $dv 'items' | Where-Object { $null -ne $_ }) }
+        }
         if ($null -ne ($c = Get-DGDefinitionProp $j 'claude')) {
             $lists = @{}
             foreach ($n in 'connectors', 'plugins', 'skills') {
@@ -92,7 +97,7 @@ function Get-DGWorkspaceDefinition {
             $basecamp = [pscustomobject]@{ Profile = $prof; AccountId = $acct; AccountName = [string](Get-DGDefinitionProp $b 'accountName') }
         }
         if ($null -ne ($br = Get-DGDefinitionProp $j 'browser')) {
-            foreach ($p in @($br.PSObject.Properties | ForEach-Object Name)) { if ($p -notin 'profileName', 'extensions', 'links') { throw "${what}: unknown browser setting '$p'." } }
+            foreach ($p in @($br.PSObject.Properties | ForEach-Object { $_.Name })) { if ($p -notin 'profileName', 'extensions', 'links') { throw "${what}: unknown browser setting '$p'." } }
             $pn = [string](Get-DGDefinitionProp $br 'profileName')
             if (-not $pn) { $pn = [string]($wsReg | Where-Object { $_.id -eq $ws } | Select-Object -First 1).name }
             if ($pn -match '[\x00-\x1f"<>]' -or $pn.Length -gt 64) { throw "${what}: browser.profileName '$pn' is invalid." }
@@ -111,7 +116,7 @@ function Get-DGWorkspaceDefinition {
         $defs.Add([pscustomobject]@{
                 PSTypeName = 'DeviceGuider.WorkspaceDefinition'
                 Workspace = $ws; Path = $f.FullName; Description = [string](Get-DGDefinitionProp $j 'description')
-                Claude = $claude; Azure = $azure; GitHub = $github; Basecamp = $basecamp; Browser = $browser
+                Claude = $claude; Azure = $azure; GitHub = $github; Basecamp = $basecamp; Browser = $browser; Device = $device
             })
     }
     $profiles = @($defs | Where-Object Basecamp | ForEach-Object { $_.Basecamp.Profile })

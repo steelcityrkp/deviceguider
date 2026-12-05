@@ -20,5 +20,8 @@
     "profileName": "Acme Corp",
     "extensions": [ { "name": "Claude", "id": "fcoeoabgfenejglbffodgkkbkcdhcgfn" } ],
     "links": [ { "name": "Acme intranet", "url": "https://intranet.acme.example/" } ]
+  },
+  "device": {
+    "items": [ { "kind": "npm", "id": "azurite" } ]
   }
 }

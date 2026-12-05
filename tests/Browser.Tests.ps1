@@ -92,7 +92,7 @@ Describe 'Edge profiles per workspace' {
     It 'derives the app id Edge gives a profile''s windows' {
         $default = [System.IO.Path]::Join($env:LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data')
         Get-DGEdgeAppUserModelId -UserDataDirectory $default -ProfileDirectory 'Default' | Should -Be 'MSEdge'
-        Get-DGEdgeAppUserModelId -UserDataDirectory $default -ProfileDirectory 'DG-k72' | Should -Be 'MSEdge.UserData.DGk72'
+        Get-DGEdgeAppUserModelId -UserDataDirectory $default -ProfileDirectory 'DG-acme' | Should -Be 'MSEdge.UserData.DGacme'
         Get-DGEdgeAppUserModelId -UserDataDirectory $default -ProfileDirectory 'Profile 2' | Should -Be 'MSEdge.UserData.Profile2'
     }
     It 'leaves alone a shortcut it did not write' {

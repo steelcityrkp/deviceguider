@@ -48,6 +48,12 @@ is a mechanism, it belongs in the engine.
 `config/workspaces/<id>.json` describes what a workspace needs (Claude connectors, plugins and
 skills; Azure directory; GitHub organizations; Basecamp account) by name and id, and switches
 those tools to per-workspace login stores. See [WorkspaceContexts.md](WorkspaceContexts.md).
+Its optional `device` section lists the workspace's own apps and tools.
+
+## Device manifest
+
+`config/devices.json` lists the apps, tools and settings by role (`base` on every device, others
+chosen per device with `dg-device-roles`). See [DeviceManifest.md](DeviceManifest.md).
 
 ## Never in configuration
 

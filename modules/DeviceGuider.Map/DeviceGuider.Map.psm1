@@ -13,8 +13,9 @@ Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Workspaces\DeviceGuider.
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Context\DeviceGuider.Context.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Claude\DeviceGuider.Claude.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Browser\DeviceGuider.Browser.psm1')
+Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Device\DeviceGuider.Device.psm1')
 
-$script:DGMapServices = 'Claude login', 'Claude settings', 'Claude plugins', 'Claude skills', 'Claude connectors', 'Edge profile', 'Edge extensions', 'Azure', 'Azure PowerShell', 'Basecamp', 'GitHub'
+$script:DGMapServices = 'Device apps', 'Claude login', 'Claude settings', 'Claude plugins', 'Claude skills', 'Claude connectors', 'Edge profile', 'Edge extensions', 'Azure', 'Azure PowerShell', 'Basecamp', 'GitHub'
 $script:DGMapStates = [ordered]@{
     OK       = @{ Symbol = [string][char]0x2714; Color = 'Green'; Html = '#1a7f37' }
     Info     = @{ Symbol = [string][char]0x2022; Color = 'Cyan'; Html = '#0969da' }
@@ -116,7 +117,7 @@ function Get-DGWorkspaceMap {
         elseif ($wantPlugins) { & $row $ws 'Claude plugins' OK ($wantPlugins -join ', ') }
         # Skills (the 'synced' folder is Claude's own copy of account-synced skills; dot-folders such as
         # '.trash', where deleted skills go, are Claude's housekeeping, not skills)
-        $haveSkills = @(Get-ChildItem -LiteralPath (Join-Path $e.ConfigDirectory 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'synced' -and -not $_.Name.StartsWith('.') } | ForEach-Object Name)
+        $haveSkills = @(Get-ChildItem -LiteralPath (Join-Path $e.ConfigDirectory 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'synced' -and -not $_.Name.StartsWith('.') } | ForEach-Object { $_.Name })
         $wantSkills = if ($c) { @($c.Skills) } else { @() }
         $cmp = Compare-DGNameSet $wantSkills $haveSkills
         if ($cmp.Missing) { & $row $ws 'Claude skills' Missing "missing: $($cmp.Missing -join ', ')" '' 'Skill provisioning is a coming DeviceGuider step.' }
@@ -138,6 +139,8 @@ function Get-DGWorkspaceMap {
     }
     # Edge profiles: local files only, so checked in every mode.
     Test-DGEdgeWorkspace
+    # Device apps ask winget, npm and dotnet: skipped with -SkipIdentity, like the logins.
+    if (-not $SkipIdentity) { try { Test-DGDeviceState } catch { & $row '(device)' 'Device apps' Warn 'manifest error' $_.Exception.Message 'Fix config/devices.json or the workspace definitions.' } }
     if (-not $SkipIdentity) { Test-DGWorkspaceContext }
     else {
         foreach ($d in $defs) {
@@ -208,7 +211,7 @@ function Show-DGWorkspaceMap {
     [CmdletBinding()] param([switch]$SkipIdentity, [switch]$Connectors, [switch]$Html, [switch]$Open, [switch]$PassThru)
     $rows = @(Get-DGWorkspaceMap -SkipIdentity:$SkipIdentity -Connectors:$Connectors)
     if ($PassThru) { return $rows }
-    $columns = @(@(Get-DGWorkspace).Id) + @(if (@($rows | Where-Object Workspace -eq '(shared)')) { '(shared)' })
+    $columns = @(@(Get-DGWorkspace).Id) + @(foreach ($extra in '(device)', '(shared)') { if (@($rows | Where-Object Workspace -eq $extra)) { $extra } })
     $label = 18
     $avail = [Math]::Max(80, $(try { $Host.UI.RawUI.WindowSize.Width } catch { 120 })) - $label - 2
     $w = [Math]::Max(16, [Math]::Min(36, [int][Math]::Floor($avail / $columns.Count) - 1))

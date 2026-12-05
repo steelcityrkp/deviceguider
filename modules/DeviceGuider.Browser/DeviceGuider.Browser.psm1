@@ -201,7 +201,7 @@ function Get-DGEdgeAppUserModelId {
         The Windows app id Edge gives a profile's windows (Chromium's scheme): 'MSEdge' for the
         default profile in the default user data folder, otherwise 'MSEdge.' + the user data folder
         and profile folder names joined by '.', keeping only letters, digits and dots
-        ('User Data\DG-k72' -> 'MSEdge.UserData.DGk72'). A shortcut with the same id opens that
+        ('User Data\DG-acme' -> 'MSEdge.UserData.DGacme'). A shortcut with the same id opens that
         profile and its windows group under it on the taskbar.
     #>
     [CmdletBinding()] param([Parameter(Mandatory)][string]$UserDataDirectory, [Parameter(Mandatory)][string]$ProfileDirectory)

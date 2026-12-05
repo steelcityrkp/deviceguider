@@ -137,7 +137,9 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    factors, where secrets live. Metadata only.
 4. **Application, SDK and tooling provisioning.** Declarative desired state (winget
    manifests, SDK versions) per device role, using the same Discover/Plan/Apply/Verify
-   pattern and a provider registration like the diagnostics registry.
+   pattern and a provider registration like the diagnostics registry. First version (v0.6):
+   `config/devices.json` roles plus workspace `device` sections and `dg-device`, see
+   [DeviceManifest.md](DeviceManifest.md). Next: a bootstrap for freshly installed devices.
 5. **Device reconstruction.** Ordered runbooks from inventory + desired state, reusing the
    installer's verify step, with a known-good reference device to compare against.
 6. **Drift detection & maintenance.** Scheduled `dg-doctor`-style audits comparing actual

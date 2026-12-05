@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "description": "Example device manifest: roles every device or some devices get. Workspace tools go in each workspace definition's 'device' section.",
+  "roles": {
+    "base": {
+      "description": "Every device.",
+      "items": [
+        { "kind": "winget", "id": "Microsoft.PowerShell", "name": "PowerShell 7" },
+        { "kind": "winget", "id": "Git.Git", "name": "Git" },
+        { "kind": "windows", "id": "longPaths", "value": true },
+        { "kind": "git", "id": "init.defaultBranch", "value": "main" }
+      ]
+    },
+    "dev": {
+      "description": "Devices used for development.",
+      "items": [
+        { "kind": "winget", "id": "Microsoft.VisualStudioCode", "name": "VS Code" },
+        { "kind": "winget", "id": "OpenJS.NodeJS.LTS", "name": "Node.js" },
+        { "kind": "psmodule", "id": "Pester", "minimumVersion": "5.5.0" }
+      ]
+    }
+  }
+}
