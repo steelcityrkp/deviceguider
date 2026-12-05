@@ -12,7 +12,7 @@
     Item kinds: winget (packages, including Store ones), psmodule (PowerShell Gallery, current user),
     npm (global packages), dotnettool (.NET global tools), command (a program on PATH, with an
     optional install command from the configuration), windows (named Windows settings), git (global
-    git settings). An item may add 'detect', a PowerShell test that finds it when its own probe cannot
+    git settings). An item may add 'roles' (only on devices with one of them) and 'detect', a PowerShell test that finds it when its own probe cannot
     (an app installed outside winget). Any item can be check-only ("install": false) with a "remedy" to show instead.
 #>
 Set-StrictMode -Version 3.0
@@ -40,12 +40,12 @@ function ConvertTo-DGDeviceItem {
     $kind = [string](& $p 'kind'); $id = [string](& $p 'id')
     if ($kind -notin $script:DGDeviceKinds) { throw "${What}: item kind '$kind' is not one of $($script:DGDeviceKinds -join ', ')." }
     if (-not $id) { throw "${What}: every item needs an 'id' ($kind)." }
-    $known = 'kind', 'id', 'name', 'install', 'remedy', 'description', 'source', 'scope', 'override', 'minimumVersion', 'installCommand', 'value', 'detect'
+    $known = 'kind', 'id', 'name', 'install', 'remedy', 'description', 'source', 'scope', 'override', 'minimumVersion', 'installCommand', 'value', 'detect', 'roles'
     foreach ($k in @($Raw.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin $known) { throw "${What}: item '$id' has an unknown field '$k'." } }
     $install = & $p 'install'; $install = if ($null -eq $install) { $true } else { [bool]$install }
     $item = [ordered]@{
         Origin = $Origin; Kind = $kind; Id = $id; Name = $(if (& $p 'name') { [string](& $p 'name') } else { $id })
-        Install = $install; Remedy = [string](& $p 'remedy'); Source = ''; Scope = ''; Override = ''; MinimumVersion = ''; InstallCommand = ''; Value = $null; Detect = [string](& $p 'detect')
+        Install = $install; Remedy = [string](& $p 'remedy'); Source = ''; Scope = ''; Override = ''; MinimumVersion = ''; InstallCommand = ''; Value = $null; Detect = [string](& $p 'detect'); Roles = @(& $p 'roles' | Where-Object { $_ } | ForEach-Object { [string]$_ })
     }
     switch ($kind) {
         'winget' {
@@ -74,6 +74,7 @@ function ConvertTo-DGDeviceItem {
             if ($item.Value -eq '') { throw "${What}: git setting '$id' needs a 'value'." }
         }
     }
+    foreach ($r in $item.Roles) { if ($r -notmatch '^[a-z][a-z0-9-]*$') { throw "${What}: item '$id': role '$r' must be lowercase letters, digits and '-'." } }
     if (-not $item.Install -and -not $item.Remedy) { $item.Remedy = 'Install it by hand (check-only item).' }
     [pscustomobject]$item
 }
@@ -144,6 +145,8 @@ function Get-DGDeviceItem {
     $all = [System.Collections.Generic.List[object]]::new()
     foreach ($r in $roles) { foreach ($i in $manifest[$r].Items) { $all.Add($i) } }
     foreach ($i in Get-DGWorkspaceDeviceItem) { $all.Add($i) }
+    # An item with 'roles' applies only to devices with at least one of them.
+    $all = @($all | Where-Object { -not $_.Roles.Count -or @($_.Roles | Where-Object { $_ -in $roles }).Count })
     $seen = @{}
     foreach ($i in $all) {
         $key = "$($i.Kind):$($i.Id)".ToLowerInvariant()

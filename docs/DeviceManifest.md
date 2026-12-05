@@ -63,6 +63,8 @@ Common fields:
 - `name`: a display name.
 - `install: false` with a `remedy`: a check-only item. It is reported, never installed. Use it
   for software another tool or a vendor sign-in owns.
+- `roles`: the item applies only to devices with at least one of these roles. A workspace's
+  developer tools can say `"roles": ["dev"]`, so a device without the `dev` role skips them.
 - `detect`: a PowerShell expression that counts the item as present when its own probe cannot
   see it. For example, an app installed outside winget:
   `"detect": "Test-Path 'HKLM:\\SOFTWARE\\Vendor\\App'"`.

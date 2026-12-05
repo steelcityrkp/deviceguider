@@ -95,6 +95,17 @@ Describe 'Device manifest' {
         ($items | Where-Object Id -eq 'Git.Git').AlsoFrom | Should -Be @('ws:globex')
         ($items | Where-Object Id -eq 'azurite').Origin | Should -Be 'role:dev'
     }
+    It 'applies an item with roles only on devices with one of them' {
+        Set-Manifest (Get-StandardManifest)
+        Set-WorkspaceDevice globex @{ items = @(
+                @{ kind = 'winget'; id = 'Globex.Everyone' }
+                @{ kind = 'winget'; id = 'Globex.DevTool'; roles = @('dev') }
+            ) }
+        @(Get-DGDeviceItem).Id | Should -Not -Contain 'Globex.DevTool'
+        @(Get-DGDeviceItem).Id | Should -Contain 'Globex.Everyone'
+        Set-DGDeviceRole dev
+        @(Get-DGDeviceItem).Id | Should -Contain 'Globex.DevTool'
+    }
     It 'refuses a role that is not in the manifest' {
         Set-Manifest (Get-StandardManifest)
         { Set-DGDeviceRole gaming } | Should -Throw "*'gaming' is not in devices.json*"
