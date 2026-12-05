@@ -6,7 +6,9 @@
     as 'dev') plus the 'device' section of each workspace definition in this device's registry.
 
     - dg-device -WhatIf   what is present and what would be installed (read-only)
-    - dg-device           installs what is missing; never removes or upgrades anything
+    - dg-device           installs what is missing; never removes anything
+    - dg-device -Upgrade  also upgrades manifest items with a newer version (winget, npm)
+    - dg-device -Export f writes the winget items as a WinGet Configuration file
     - dg-device-roles     chooses this device's roles (device.json)
 
     Item kinds: winget (packages, including Store ones), psmodule (PowerShell Gallery, current user),
@@ -247,6 +249,40 @@ function Test-DGDetect {
     try { return [bool](& ([scriptblock]::Create($Expression)) 2>$null) } catch { return $false }
 }
 
+function ConvertFrom-DGWingetTable {
+    <# Ids from a winget table (upgrade/list output): columns are found from the header line. #>
+    param([string]$Text)
+    $lines = @($Text -split "`r?`n" | ForEach-Object { ($_ -split "`r")[-1] })
+    $h = -1
+    for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n] -match '^Name\s+Id\s+Version\s+') { $h = $n; break } }
+    if ($h -lt 0) { return @() }
+    $idAt = $lines[$h].IndexOf('Id'); $verAt = $lines[$h].IndexOf('Version')
+    foreach ($l in $lines[($h + 1)..($lines.Count - 1)]) {
+        if ($l -match '^-+$' -or $l.Length -le $verAt) { continue }
+        $id = $l.Substring($idAt, $verAt - $idAt).Trim()
+        if ($id -and $id -notmatch '\s') { $id }
+    }
+}
+
+function Get-DGWingetUpgradable {
+    <# Ids of installed packages with a newer version available ('winget upgrade'); $null if winget is missing. #>
+    [CmdletBinding()] param()
+    $t = Invoke-DGDeviceTool -Name 'winget' -Arguments @('upgrade', '--accept-source-agreements', '--disable-interactivity')
+    if (-not $t.Found) { return $null }
+    $ids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($i in ConvertFrom-DGWingetTable $t.Output) { [void]$ids.Add($i) }
+    return , $ids
+}
+
+function Get-DGNpmOutdated {
+    <# Global npm packages with a newer version; $null if npm is missing. #>
+    [CmdletBinding()] param()
+    $t = Invoke-DGDeviceTool -Name 'npm' -Arguments @('outdated', '-g', '--json')
+    if (-not $t.Found) { return $null }
+    $j = $null; try { $j = $t.Output | ConvertFrom-Json } catch { }
+    return , @(if ($j) { $j.PSObject.Properties.Name })
+}
+
 function Test-DGElevated {
     [CmdletBinding()] param()
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -362,6 +398,21 @@ function Install-DGDeviceItem {
     }
 }
 
+function Update-DGDeviceItem {
+    <# Upgrades one present item (winget, npm). Returns $true on success. Separate, so tests can replace it. #>
+    [CmdletBinding()] param([Parameter(Mandatory)]$Item)
+    $i = $Item
+    switch ($i.Kind) {
+        'winget' {
+            $a = @('upgrade', '--id', $i.Id, '--exact', '--source', $i.Source, '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity', '--silent')
+            $t = Invoke-DGDeviceTool -Name 'winget' -Arguments $a
+            return ($t.ExitCode -eq 0)
+        }
+        'npm' { return ((Invoke-DGDeviceTool -Name 'npm' -Arguments @('install', '-g', "$($i.Id)@latest")).ExitCode -eq 0) }
+        default { return $false }
+    }
+}
+
 function Invoke-DGElevatedSetting {
     <# Sets Windows settings that need administrator rights in one elevated PowerShell (one prompt). #>
     [CmdletBinding()] param([Parameter(Mandatory)][object[]]$Item)
@@ -378,10 +429,14 @@ function Invoke-DGElevatedSetting {
 function Invoke-DGDeviceProvision {
     <#
         dg-device: installs what this device's manifest wants and it lacks, in manifest order; never
-        removes or upgrades. -WhatIf only shows the plan. Settings that need administrator rights are
+        removes anything. -WhatIf only shows the plan. Settings that need administrator rights are
         applied together in one elevated step. Re-running on a complete device changes nothing.
+        -Upgrade also upgrades manifest items that have a newer version (winget and npm items that
+        DeviceGuider installs; never other software, never check-only items).
+        -Export <file> writes this device's winget items as a WinGet Configuration file instead.
     #>
-    [CmdletBinding(SupportsShouldProcess)] param([switch]$PassThru)
+    [CmdletBinding(SupportsShouldProcess)] param([switch]$Upgrade, [string]$Export, [switch]$PassThru)
+    if ($Export) { return (Export-DGDeviceConfiguration -Path $Export) }
     $plan = @(Get-DGDevicePlan)
     $results = [System.Collections.Generic.List[object]]::new()
     $admin = [System.Collections.Generic.List[object]]::new()
@@ -409,6 +464,23 @@ function Invoke-DGDeviceProvision {
             }
         }
         $results.Add([pscustomobject]$r)
+    }
+    if ($Upgrade) {
+        $outdated = @{}
+        for ($n = 0; $n -lt $plan.Count; $n++) {
+            $p = $plan[$n]; $r = $results[$n]
+            if ($r.Result -ne 'OK' -or -not $p.Install -or $p.Kind -notin 'winget', 'npm') { continue }
+            if (-not $outdated.ContainsKey($p.Kind)) { $outdated[$p.Kind] = if ($p.Kind -eq 'winget') { Get-DGWingetUpgradable } else { Get-DGNpmOutdated } }
+            $have = $outdated[$p.Kind]
+            if ($null -eq $have -or -not @($have | Where-Object { $_ -eq $p.Id }).Count) { continue }
+            if ($PSCmdlet.ShouldProcess("$($p.Kind) $($p.Name)", 'Upgrade')) {
+                Write-Host "  upgrading $($p.Kind) $($p.Name)..." -ForegroundColor Cyan
+                $ok = $false; try { $ok = Update-DGDeviceItem -Item $p } catch { $r.Detail = $_.Exception.Message }
+                $r.Result = if ($ok) { 'Upgraded' } else { 'Failed' }
+                if (-not $ok -and -not $r.Detail) { $r.Detail = 'upgrade failed' }
+            }
+            else { $r.Result = 'WouldUpgrade'; $r.Detail = 'newer version available' }
+        }
     }
     if ($admin.Count -and -not $WhatIfPreference -and $PSCmdlet.ShouldProcess("$($admin.Count) Windows setting(s)", 'Set with administrator rights')) {
         $ok = $false; try { $ok = Invoke-DGElevatedSetting -Item $admin } catch { }
@@ -439,7 +511,7 @@ function Expand-DGDeviceOrigin {
 
 function Write-DGDeviceReport {
     param([object[]]$Results)
-    $color = @{ OK = 'Green'; Installed = 'Green'; Set = 'Green'; WouldInstall = 'Cyan'; WouldSet = 'Cyan'; Check = 'Yellow'; Blocked = 'Yellow'; Pending = 'Yellow'; Failed = 'Red' }
+    $color = @{ OK = 'Green'; Installed = 'Green'; Set = 'Green'; Upgraded = 'Green'; WouldInstall = 'Cyan'; WouldSet = 'Cyan'; WouldUpgrade = 'Cyan'; Check = 'Yellow'; Blocked = 'Yellow'; Pending = 'Yellow'; Failed = 'Red' }
     $roles = Get-DGDeviceRole
     Write-Host ''
     Write-Host "Device manifest: roles $($roles.Roles -join ', ')$(if (-not $roles.Chosen) { ' (not chosen yet: dg-device-roles <role>)' })" -ForegroundColor White
@@ -454,9 +526,49 @@ function Write-DGDeviceReport {
     $n = @($Results | Where-Object Result -in 'WouldInstall', 'WouldSet').Count
     $bad = @($Results | Where-Object Result -in 'Failed', 'Blocked', 'Check').Count
     $done = @($Results | Where-Object Result -in 'Installed', 'Set').Count
+    $up = @($Results | Where-Object Result -eq 'Upgraded').Count
+    $wouldUp = @($Results | Where-Object Result -eq 'WouldUpgrade').Count
     Write-Host ''
-    Write-Host "$(@($Results).Count) distinct items: $(@($Results | Where-Object Result -in 'OK').Count) present$(if ($done) { ", $done installed or set now" })$(if ($n) { ", $n to install or set" })$(if ($bad) { ", $bad need attention" })" -ForegroundColor White
+    Write-Host "$(@($Results).Count) distinct items: $(@($Results | Where-Object Result -in 'OK').Count) present$(if ($done) { ", $done installed or set now" })$(if ($up) { ", $up upgraded" })$(if ($n) { ", $n to install or set" })$(if ($wouldUp) { ", $wouldUp to upgrade" })$(if ($bad) { ", $bad need attention" })" -ForegroundColor White
     Write-Host ''
+}
+
+function Export-DGDeviceConfiguration {
+    <#
+        dg-device -Export <file>: this device's winget items (its roles and workspaces) as a WinGet
+        Configuration file (configuration schema 0.2, Microsoft.WinGet.DSC/WinGetPackage), for
+        'winget configure test|show' and for devices without DeviceGuider. Other item kinds, check-only
+        items and installer overrides have no equivalent and are listed as comments. Probes nothing.
+    #>
+    [CmdletBinding(SupportsShouldProcess)] param([Parameter(Mandatory)][string]$Path)
+    $items = @(Get-DGDeviceItem)
+    $q = { param($s) "'" + ([string]$s -replace "'", "''") + "'" }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('# yaml-language-server: $schema=https://aka.ms/configuration-dsc-schema/0.2')
+    $lines.Add("# Generated by DeviceGuider $(Get-DGVersion) (dg-device -Export) for roles: $((Get-DGDeviceRole).Roles -join ', ').")
+    $lines.Add('# Apply with: winget configure -f <this file>   Check with: winget configure test -f <this file>')
+    $skipped = @($items | Where-Object { $_.Kind -ne 'winget' -or -not $_.Install })
+    foreach ($s in $skipped) { $lines.Add("# not exported: $($s.Kind) $($s.Name)$(if (-not $s.Install) { ' (check-only)' } else { ' (no WinGet Configuration equivalent)' })") }
+    $lines.Add('properties:')
+    $lines.Add('  configurationVersion: 0.2.0')
+    $lines.Add('  resources:')
+    foreach ($i in @($items | Where-Object { $_.Kind -eq 'winget' -and $_.Install })) {
+        $lines.Add('    - resource: Microsoft.WinGet.DSC/WinGetPackage')
+        $lines.Add("      id: $(& $q $i.Id)")
+        $lines.Add('      directives:')
+        $lines.Add("        description: $(& $q "Install $($i.Name)")")
+        $lines.Add('      settings:')
+        $lines.Add("        id: $(& $q $i.Id)")
+        $lines.Add("        source: $($i.Source)")
+        if ($i.Override) { $lines.Add('        # DeviceGuider installs this with an installer override, which is not exported.') }
+    }
+    $full = [System.IO.Path]::GetFullPath((Expand-DGPath $Path))
+    if ($PSCmdlet.ShouldProcess($full, 'Write WinGet Configuration file')) {
+        $dir = Split-Path -Parent $full
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        [System.IO.File]::WriteAllText($full, (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+    }
+    return $full
 }
 
 Set-Alias -Name dg-device -Value Invoke-DGDeviceProvision

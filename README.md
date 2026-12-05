@@ -68,7 +68,7 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `edge-<ws> [url]` | Microsoft Edge in the workspace's own profile (its own sign-ins to claude.ai, Basecamp, the Azure portal...), at its start page or the given address: [docs/BrowserProfiles.md](docs/BrowserProfiles.md) |
 | `dg-edge-provision` | Create missing workspace Edge profiles (named), their start pages and Start menu shortcuts; never changes an existing profile. `-WhatIf` shows the plan |
 | `dg-edge-adopt <ws> <profile>` | Assign an existing Edge profile (for example `Default`) to a workspace on this device |
-| `dg-device` | Install the apps, tools and settings this device's manifest wants and it lacks (roles + workspaces); never removes or upgrades. `-WhatIf` shows the plan: [docs/DeviceManifest.md](docs/DeviceManifest.md) |
+| `dg-device` | Install the apps, tools and settings this device's manifest wants and it lacks (roles + workspaces); never removes. `-Upgrade` also upgrades manifest items with a newer version, `-Export <file>` writes a WinGet Configuration file, `-WhatIf` shows the plan: [docs/DeviceManifest.md](docs/DeviceManifest.md) |
 | `dg-device-roles <role>` | Choose this device's roles from `devices.json` (`base` is implied) |
 | `dg-health` | Would anything be lost if this device were reformatted today? Repositories, known folders, loose data, encryption, recovery confirmations; a `Ready to reformat` verdict. `-Record` saves a snapshot for `dg-map`: [docs/DeviceHealth.md](docs/DeviceHealth.md) |
 | `dg-health-config` | This device's health choices (which workspaces' repositories to check, folders to ignore) |

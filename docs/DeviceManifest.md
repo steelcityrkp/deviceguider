@@ -80,6 +80,36 @@ would any script you run.
 - **Administrator rights:** `longPaths` and `developerMode` need administrator rights. When
   `dg-device` is not elevated, it sets them together in one elevated step (one Windows prompt)
   at the end. Package installers ask for elevation themselves.
-- **Never removes or upgrades:** software not in the manifest is left alone. Upgrading stays
-  with `winget upgrade`.
+- **Never removes:** software not in the manifest is left alone. Plain `dg-device` never
+  upgrades either.
 - **Failures:** a failed install is reported and the run continues. Re-run `dg-device` to retry.
+
+## Upgrading manifest items (`-Upgrade`)
+
+```powershell
+dg-device -Upgrade -WhatIf   # which manifest items have a newer version
+dg-device -Upgrade           # install what is missing, then upgrade those
+```
+
+- `-Upgrade` covers `winget` items (`winget upgrade`) and `npm` items (`npm outdated -g`).
+  Only items the manifest installs are upgraded; check-only items (`"install": false`) and
+  software outside the manifest are never touched.
+- PowerShell modules and .NET tools are not upgraded yet.
+
+## Exporting a WinGet Configuration file (`-Export`)
+
+```powershell
+dg-device -Export .\device.winget
+winget configure test -f .\device.winget    # Microsoft's own check of the same packages
+```
+
+The file lists this device's `winget` items (its roles plus its workspaces) as
+`Microsoft.WinGet.DSC/WinGetPackage` resources, in WinGet Configuration schema 0.2.
+
+These have no WinGet Configuration equivalent, so they are listed in the file as comments:
+- other item kinds;
+- check-only items;
+- installer overrides.
+
+Export probes nothing, so it is instant. Use the file to compare against Microsoft's tooling,
+or to set up a device that doesn't have DeviceGuider.

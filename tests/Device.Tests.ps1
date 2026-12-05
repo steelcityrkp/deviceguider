@@ -53,6 +53,10 @@ BeforeAll {
             $true
         }
         Mock -ModuleName DeviceGuider.Device Invoke-DGElevatedSetting { $script:ElevatedCalls++; $true }
+        $script:FakeUpgradable = @(); $script:Upgraded = [System.Collections.Generic.List[string]]::new()
+        Mock -ModuleName DeviceGuider.Device Get-DGWingetUpgradable { , [System.Collections.Generic.HashSet[string]]::new([string[]]$script:FakeUpgradable, [StringComparer]::OrdinalIgnoreCase) }
+        Mock -ModuleName DeviceGuider.Device Get-DGNpmOutdated { , @() }
+        Mock -ModuleName DeviceGuider.Device Update-DGDeviceItem { $script:Upgraded.Add($Item.Id); $true }
     }
 }
 
@@ -190,5 +194,69 @@ Describe 'dg-device' {
         ($rows | Where-Object Workspace -eq 'acme').Detail | Should -BeLike '*missing: Acme.Tool'
         # Git.Git is installed once (base) but still shows under globex, which wants it too.
         ($rows | Where-Object Workspace -eq 'globex').Summary | Should -Be '1 present'
+    }
+}
+
+Describe 'dg-device -Upgrade and -Export' {
+    BeforeEach {
+        $script:sb = New-DGTestSandbox
+        Set-Manifest (Get-StandardManifest)
+        Set-DGDeviceRole dev
+    }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'upgrades only present manifest items that have a newer version' {
+        Mock-DeviceProbes -Winget @('Git.Git', 'OpenJS.NodeJS.LTS') -Npm @('azurite')
+        $script:FakeUpgradable = @('Git.Git', 'Unrelated.App')
+        $r = Invoke-DGDeviceProvision -Upgrade -PassThru
+        ($r | Where-Object Name -eq 'Git').Result | Should -Be 'Upgraded'
+        ($r | Where-Object Name -eq 'Node.js').Result | Should -Be 'OK'
+        @($Upgraded) | Should -Be @('Git.Git')
+    }
+    It 'only shows upgrades under -WhatIf, and never looks for them without -Upgrade' {
+        Mock-DeviceProbes
+        $script:FakeUpgradable = @('Git.Git')
+        ($( Invoke-DGDeviceProvision -Upgrade -WhatIf -PassThru ) | Where-Object Name -eq 'Git').Result | Should -Be 'WouldUpgrade'
+        $Upgraded.Count | Should -Be 0
+        $null = Invoke-DGDeviceProvision -PassThru
+        Should -Invoke -ModuleName DeviceGuider.Device Get-DGWingetUpgradable -Times 1 -Exactly
+    }
+    It 'never upgrades a check-only item' {
+        $m = Get-StandardManifest
+        $m.roles.base.items[0].install = $false
+        Set-Manifest $m
+        Mock-DeviceProbes
+        $script:FakeUpgradable = @('Git.Git')
+        ($(Invoke-DGDeviceProvision -Upgrade -PassThru) | Where-Object Name -eq 'Git').Result | Should -Be 'OK'
+        $Upgraded.Count | Should -Be 0
+    }
+    It 'reads winget upgrade tables' {
+        $out = "   - `r   \ `r" + @'
+Name                 Id                Version   Available Source
+-------------------------------------------------------------------
+Git                  Git.Git           2.50.0    2.51.0    winget
+Microsoft Azure CLI  Microsoft.AzureCLI 2.70.0   2.71.0    winget
+2 upgrades available.
+'@
+        @(ConvertFrom-DGWingetTable $out) | Should -Contain 'Git.Git'
+        @(ConvertFrom-DGWingetTable 'No installed package found matching input criteria.') | Should -BeNullOrEmpty
+    }
+    It 'exports winget items as a WinGet Configuration file, listing what it cannot export' {
+        Mock-DeviceProbes
+        $file = Join-Path $sb.Root 'out\device.winget'
+        $path = Invoke-DGDeviceProvision -Export $file
+        $path | Should -Be $file
+        $y = Get-Content $file -Raw
+        $y | Should -BeLike '*configurationVersion: 0.2.0*'
+        $y | Should -BeLike "*resource: Microsoft.WinGet.DSC/WinGetPackage*id: 'Git.Git'*source: winget*"
+        $y | Should -BeLike "*id: 'OpenJS.NodeJS.LTS'*"
+        $y | Should -BeLike '*# not exported: command Example CLI*'
+        $y | Should -BeLike '*# not exported: npm azurite*'
+        Should -Invoke -ModuleName DeviceGuider.Device Get-DGWingetInstalled -Times 0
+    }
+    It 'writes nothing under -WhatIf' {
+        $file = Join-Path $sb.Root 'device.winget'
+        Export-DGDeviceConfiguration -Path $file -WhatIf | Out-Null
+        Test-Path $file | Should -BeFalse
     }
 }

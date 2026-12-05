@@ -143,7 +143,9 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    manifests, SDK versions) per device role, using the same Discover/Plan/Apply/Verify
    pattern and a provider registration like the diagnostics registry. First version (v0.6):
    `config/devices.json` roles plus workspace `device` sections and `dg-device`, see
-   [DeviceManifest.md](DeviceManifest.md). Next: a bootstrap for freshly installed devices.
+   [DeviceManifest.md](DeviceManifest.md); a bootstrap for freshly installed devices; v0.8:
+   `dg-device -Upgrade` (manifest items only) and `-Export` to a WinGet Configuration file.
+   Next: upgrades for PowerShell modules and .NET tools; DSC v3 resources for Windows settings.
 5. **Device reconstruction.** Ordered runbooks from inventory + desired state, reusing the
    installer's verify step, with a known-good reference device to compare against.
 6. **Drift detection & maintenance.** Scheduled `dg-doctor`-style audits comparing actual
