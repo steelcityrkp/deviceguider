@@ -113,8 +113,9 @@ function Get-DGWorkspaceMap {
         }
         elseif ($cmp.Extra) { & $row $ws 'Claude plugins' Info "not in definition: $($cmp.Extra -join ', ')" 'installed but not declared in the workspace definition' }
         elseif ($wantPlugins) { & $row $ws 'Claude plugins' OK ($wantPlugins -join ', ') }
-        # Skills (the 'synced' folder is Claude's own copy of account-synced skills)
-        $haveSkills = @(Get-ChildItem -LiteralPath (Join-Path $e.ConfigDirectory 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object Name -ne 'synced' | ForEach-Object Name)
+        # Skills (the 'synced' folder is Claude's own copy of account-synced skills; dot-folders such as
+        # '.trash', where deleted skills go, are Claude's housekeeping, not skills)
+        $haveSkills = @(Get-ChildItem -LiteralPath (Join-Path $e.ConfigDirectory 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'synced' -and -not $_.Name.StartsWith('.') } | ForEach-Object Name)
         $wantSkills = if ($c) { @($c.Skills) } else { @() }
         $cmp = Compare-DGNameSet $wantSkills $haveSkills
         if ($cmp.Missing) { & $row $ws 'Claude skills' Missing "missing: $($cmp.Missing -join ', ')" '' 'Skill provisioning is a coming DeviceGuider step.' }

@@ -211,7 +211,7 @@ Describe 'Login checks and dg-map' {
         New-Item -ItemType Directory $plugins | Out-Null
         '{"version":2,"plugins":{"example-cli@example-tools":[{"version":"1.0.0"}],"other@x":[{}]}}' | Set-Content (Join-Path $plugins 'installed_plugins.json')
         '{"example-tools":{"source":{"source":"github","repo":"example/claude-plugins"}}}' | Set-Content (Join-Path $plugins 'known_marketplaces.json')
-        New-Item -ItemType Directory (Join-Path $sb.ClaudeDirs.home 'skills\notes'), (Join-Path $sb.ClaudeDirs.home 'skills\synced') -Force | Out-Null
+        New-Item -ItemType Directory (Join-Path $sb.ClaudeDirs.home 'skills\notes'), (Join-Path $sb.ClaudeDirs.home 'skills\synced'), (Join-Path $sb.ClaudeDirs.home 'skills\.trash') -Force | Out-Null
         $rows = @(Get-DGWorkspaceMap -SkipIdentity)
         $acmePlugins = $rows | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Claude plugins' }
         $acmePlugins.State | Should -Be 'Info'
