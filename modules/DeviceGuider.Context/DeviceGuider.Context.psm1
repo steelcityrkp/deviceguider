@@ -34,7 +34,8 @@ function Get-DGWorkspaceDefinition {
     #>
     [CmdletBinding()] param([string]$Id)
     $dir = Join-Path (Get-DGConfigRoot) 'workspaces'
-    $wsIds = @((Get-DGWorkspaceRegistry).workspaces | ForEach-Object { [string]$_.id })
+    $wsReg = @((Get-DGWorkspaceRegistry).workspaces)
+    $wsIds = @($wsReg | ForEach-Object { [string]$_.id })
     $defs = [System.Collections.Generic.List[object]]::new()
     $azureDirs = @{}
     foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -45,9 +46,9 @@ function Get-DGWorkspaceDefinition {
         if ($ws -ne $f.BaseName) { throw "${what}: 'workspace' must be '$($f.BaseName)' (the file name)." }
         if ($ws -notin $wsIds) { throw "${what}: workspace '$ws' is not in workspaces.json." }
         foreach ($p in $j.PSObject.Properties.Name) {
-            if ($p -notin 'schemaVersion', 'workspace', 'description', 'claude', 'azure', 'github', 'basecamp') { throw "${what}: unknown section '$p'." }
+            if ($p -notin 'schemaVersion', 'workspace', 'description', 'claude', 'azure', 'github', 'basecamp', 'browser') { throw "${what}: unknown section '$p'." }
         }
-        $claude = $null; $azure = $null; $github = $null; $basecamp = $null
+        $claude = $null; $azure = $null; $github = $null; $basecamp = $null; $browser = $null
         if ($null -ne ($c = Get-DGDefinitionProp $j 'claude')) {
             $lists = @{}
             foreach ($n in 'connectors', 'plugins', 'skills') {
@@ -90,15 +91,34 @@ function Get-DGWorkspaceDefinition {
             if ($acct -and $acct -notmatch '^\d+$') { throw "${what}: basecamp.accountId '$acct' must be digits." }
             $basecamp = [pscustomobject]@{ Profile = $prof; AccountId = $acct; AccountName = [string](Get-DGDefinitionProp $b 'accountName') }
         }
+        if ($null -ne ($br = Get-DGDefinitionProp $j 'browser')) {
+            foreach ($p in @($br.PSObject.Properties | ForEach-Object Name)) { if ($p -notin 'profileName', 'extensions', 'links') { throw "${what}: unknown browser setting '$p'." } }
+            $pn = [string](Get-DGDefinitionProp $br 'profileName')
+            if (-not $pn) { $pn = [string]($wsReg | Where-Object { $_.id -eq $ws } | Select-Object -First 1).name }
+            if ($pn -match '[\x00-\x1f"<>]' -or $pn.Length -gt 64) { throw "${what}: browser.profileName '$pn' is invalid." }
+            $exts = foreach ($x in @(Get-DGDefinitionProp $br 'extensions' | Where-Object { $null -ne $_ })) {
+                $xn = [string](Get-DGDefinitionProp $x 'name'); $xi = [string](Get-DGDefinitionProp $x 'id')
+                if (-not $xn -or $xi -notmatch '^[a-p]{32}$') { throw "${what}: each browser extension needs a 'name' and a 32-letter 'id' (a-p), as in its store address." }
+                [pscustomobject]@{ Name = $xn; Id = $xi }
+            }
+            $links = foreach ($l in @(Get-DGDefinitionProp $br 'links' | Where-Object { $null -ne $_ })) {
+                $ln = [string](Get-DGDefinitionProp $l 'name'); $lu = [string](Get-DGDefinitionProp $l 'url')
+                if (-not $ln -or $lu -notmatch '^https?://[^\s"<>]+$') { throw "${what}: each browser link needs a 'name' and an http(s) 'url'." }
+                [pscustomobject]@{ Name = $ln; Url = $lu }
+            }
+            $browser = [pscustomobject]@{ ProfileName = $pn; Extensions = @($exts); Links = @($links) }
+        }
         $defs.Add([pscustomobject]@{
                 PSTypeName = 'DeviceGuider.WorkspaceDefinition'
                 Workspace = $ws; Path = $f.FullName; Description = [string](Get-DGDefinitionProp $j 'description')
-                Claude = $claude; Azure = $azure; GitHub = $github; Basecamp = $basecamp
+                Claude = $claude; Azure = $azure; GitHub = $github; Basecamp = $basecamp; Browser = $browser
             })
     }
     $profiles = @($defs | Where-Object Basecamp | ForEach-Object { $_.Basecamp.Profile })
     $dup = @($profiles | Group-Object | Where-Object Count -gt 1)
     if ($dup) { throw "Workspace definitions: Basecamp profile '$($dup[0].Name)' is used by more than one workspace." }
+    $dup = @($defs | Where-Object Browser | ForEach-Object { $_.Browser.ProfileName.ToLowerInvariant() } | Group-Object | Where-Object Count -gt 1)
+    if ($dup) { throw "Workspace definitions: browser profile name '$($dup[0].Name)' is used by more than one workspace." }
     if ($Id) { return ($defs | Where-Object Workspace -eq $Id) }
     return $defs
 }

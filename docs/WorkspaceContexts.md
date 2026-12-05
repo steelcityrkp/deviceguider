@@ -37,7 +37,8 @@ is present switches that tool to a per-workspace login store.
   },
   "azure": { "tenantId": "<guid>", "tenantName": "Acme Corp", "subscriptionId": "<guid>", "subscriptionName": "Acme-Production" },
   "github": { "orgs": ["acme-corp"] },
-  "basecamp": { "profile": "acme", "accountId": "1000001", "accountName": "Acme Corp" }
+  "basecamp": { "profile": "acme", "accountId": "1000001", "accountName": "Acme Corp" },
+  "browser": { "profileName": "Acme Corp", "extensions": [ { "name": "Claude", "id": "fcoeoabgfenejglbffodgkkbkcdhcgfn" } ] }
 }
 ```
 
@@ -50,6 +51,7 @@ is present switches that tool to a per-workspace login store.
 | `github` | `orgs`, optional `login` | organizations the (shared) GitHub CLI account must be an active member of |
 | `basecamp` | `profile` | the Basecamp CLI profile for this workspace (default: the workspace id) |
 | | `accountId`, `accountName` | the expected Basecamp account |
+| `browser` | `profileName`, `extensions`, `links` | the workspace's own Microsoft Edge profile, its expected extensions and start-page links: [BrowserProfiles.md](BrowserProfiles.md) |
 
 Unknown ids can be left out at first: `dg-map` reports what the login actually uses, so you can
 record it after the first sign-in.

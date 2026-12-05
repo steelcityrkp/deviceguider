@@ -12,8 +12,9 @@ Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Core\DeviceGuider.Core.p
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Workspaces\DeviceGuider.Workspaces.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Context\DeviceGuider.Context.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Claude\DeviceGuider.Claude.psm1')
+Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Browser\DeviceGuider.Browser.psm1')
 
-$script:DGMapServices = 'Claude login', 'Claude settings', 'Claude plugins', 'Claude skills', 'Claude connectors', 'Azure', 'Azure PowerShell', 'Basecamp', 'GitHub'
+$script:DGMapServices = 'Claude login', 'Claude settings', 'Claude plugins', 'Claude skills', 'Claude connectors', 'Edge profile', 'Edge extensions', 'Azure', 'Azure PowerShell', 'Basecamp', 'GitHub'
 $script:DGMapStates = [ordered]@{
     OK       = @{ Symbol = [string][char]0x2714; Color = 'Green'; Html = '#1a7f37' }
     Info     = @{ Symbol = [string][char]0x2022; Color = 'Cyan'; Html = '#0969da' }
@@ -135,6 +136,8 @@ function Get-DGWorkspaceMap {
         }
         elseif ($wantConn) { & $row $ws 'Claude connectors' Declared "wanted: $($wantConn -join ', ')" 'not checked (dg-map -Connectors)' }
     }
+    # Edge profiles: local files only, so checked in every mode.
+    Test-DGEdgeWorkspace
     if (-not $SkipIdentity) { Test-DGWorkspaceContext }
     else {
         foreach ($d in $defs) {

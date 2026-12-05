@@ -9,7 +9,7 @@ $script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:SavedEnv = @{}
 $script:EnvNames = 'DG_HOME', 'DG_CONFIG_ROOT', 'CLAUDE_CONFIG_DIR', 'MOCK_CLAUDE_LOG', 'MOCK_CLAUDE_EXIT', 'DG_QUIET',
 'DG_ALLOW_PROVIDER_ENV', 'DG_ALLOW_CROSS_WORKSPACE', 'DG_ALLOW_UNQUALIFIED_CLAUDE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN',
-'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE'
+'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE', 'DG_EDGE_USER_DATA_DIR'
 
 function Get-RepoRoot { $script:RepoRoot }
 
@@ -45,10 +45,11 @@ function New-DGTestSandbox {
         WorkspaceRoot = Join-Path $root $WorkspaceRootName
         DGHome        = Join-Path $root 'dghome'
         ConfigRoot    = Join-Path $root 'config'
+        EdgeData      = Join-Path $root 'edge-user-data'
         Log           = Join-Path $root 'mock-claude.log'
         Mock          = Get-MockClaude
     }
-    foreach ($d in $sb.Home, $sb.WorkspaceRoot, $sb.DGHome, $sb.ConfigRoot) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    foreach ($d in $sb.Home, $sb.WorkspaceRoot, $sb.DGHome, $sb.ConfigRoot, $sb.EdgeData) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
     foreach ($w in 'Home', 'Acme', 'Globex') { New-Item -ItemType Directory -Path (Join-Path $sb.WorkspaceRoot $w) | Out-Null }
 
     # Tests run against the shipped example configuration, which keeps the example valid.
@@ -74,11 +75,12 @@ function New-DGTestSandbox {
     $claude | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $sb.ConfigRoot 'claude.json') -Encoding utf8
 
     if (-not $NoDevice) {
-        @{ schemaVersion = 1; workspaceRoot = $sb.WorkspaceRoot; providers = @{ claude = @{ executable = $sb.Mock } } } |
+        @{ schemaVersion = 1; workspaceRoot = $sb.WorkspaceRoot; providers = @{ claude = @{ executable = $sb.Mock }; edge = @{ executable = $sb.Mock } } } |
             ConvertTo-Json -Depth 5 | Set-Content (Join-Path $sb.DGHome 'device.json') -Encoding utf8
     }
     $env:DG_HOME = $sb.DGHome
     $env:DG_CONFIG_ROOT = $sb.ConfigRoot
+    $env:DG_EDGE_USER_DATA_DIR = $sb.EdgeData
     $env:MOCK_CLAUDE_LOG = $sb.Log
     $env:DG_QUIET = '1'
     $sb.ClaudeDirs = @{}
@@ -133,7 +135,7 @@ function Clear-MockLog { param([Parameter(Mandatory)]$Sandbox) Remove-Item -Lite
 
 function Import-DGSource {
     <# Imports the source modules globally and defines the session commands. #>
-    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Map') {
+    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Map') {
         Import-Module (Join-Path $script:RepoRoot "modules\$n\$n.psm1") -Global -Force -DisableNameChecking
     }
 }

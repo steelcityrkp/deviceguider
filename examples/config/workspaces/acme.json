@@ -15,5 +15,10 @@
     "subscriptionName": "Acme-Production"
   },
   "github": { "orgs": ["acme-corp"] },
-  "basecamp": { "profile": "acme", "accountId": "1000001", "accountName": "Acme Corp" }
+  "basecamp": { "profile": "acme", "accountId": "1000001", "accountName": "Acme Corp" },
+  "browser": {
+    "profileName": "Acme Corp",
+    "extensions": [ { "name": "Claude", "id": "fcoeoabgfenejglbffodgkkbkcdhcgfn" } ],
+    "links": [ { "name": "Acme intranet", "url": "https://intranet.acme.example/" } ]
+  }
 }

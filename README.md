@@ -63,8 +63,11 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `ws-doctor` | Workspace diagnostics (missing directories, links, nesting) |
 | `ws-<id>` | Go to a workspace root and switch the shell to its logins (prompt shows `[<id>]`): [docs/WorkspaceContexts.md](docs/WorkspaceContexts.md) |
 | `ws-leave` | Clear the workspace context in this shell |
-| `dg-map` | Every workspace against every service (Claude login, settings, plugins, skills, connectors, Azure, Basecamp, GitHub): wanted vs. this device, then what to do. `-Html -Open` for a local page, `-Connectors` to check claude.ai connectors |
+| `dg-map` | Every workspace against every service (Claude login, settings, plugins, skills, connectors, Edge profile and extensions, Azure, Basecamp, GitHub): wanted vs. this device, then what to do. `-Html -Open` for a local page, `-Connectors` to check claude.ai connectors |
 | `claude-<ws>` | Claude Code in the workspace's own configuration directory and context (its Azure CLI and Basecamp CLI logins); all native arguments are forwarded |
+| `edge-<ws> [url]` | Microsoft Edge in the workspace's own profile (its own sign-ins to claude.ai, Basecamp, the Azure portal...), at its start page or the given address: [docs/BrowserProfiles.md](docs/BrowserProfiles.md) |
+| `dg-edge-provision` | Create missing workspace Edge profiles (named), their start pages and Start menu shortcuts; never changes an existing profile. `-WhatIf` shows the plan |
+| `dg-edge-adopt <ws> <profile>` | Assign an existing Edge profile (for example `Default`) to a workspace on this device |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
 | `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
@@ -83,11 +86,12 @@ modules/DeviceGuider.Core        locations, JSON, device profile, link-aware pat
 modules/DeviceGuider.Workspaces  workspace registry, navigation, ws-status/ws-doctor
 modules/DeviceGuider.Context     workspace definitions, contexts (ws-<id>, ws-leave), login checks
 modules/DeviceGuider.Claude      launchers, identity contracts, provisioned settings, legacy retirement
+modules/DeviceGuider.Browser     Edge profile per workspace: edge-<ws>, dg-edge-provision, dg-edge-adopt
 modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid and local HTML page
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
 tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source
-docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, LegacyRetirement, Inventory
+docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, LegacyRetirement, Inventory
 ```
 
 ## Where state lives
