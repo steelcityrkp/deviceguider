@@ -13,8 +13,8 @@ BeforeAll {
     function New-AzureAccount([string]$Tenant = '', [string]$Sub = '', [string]$TenantName = 'T', [switch]$SignedOut) {
         [pscustomobject]@{ ConfigDirectory = 'x'; Available = $true; SignedIn = -not $SignedOut; TenantId = $Tenant; TenantName = $TenantName; SubscriptionId = $Sub; SubscriptionName = 'S'; Detail = $(if ($SignedOut) { 'not signed in' } else { '' }) }
     }
-    function New-BasecampAuth([string]$Account = '', [string]$Detail = '') {
-        [pscustomobject]@{ Profile = 'p'; Available = $true; SignedIn = [bool]$Account; AccountId = $Account; Detail = $Detail }
+    function New-BasecampAuth([string]$Account = '', [string]$Detail = '', [string]$Resolved = '') {
+        [pscustomobject]@{ Profile = 'p'; ResolvedProfile = $Resolved; Available = $true; SignedIn = [bool]$Account; AccountId = $Account; Detail = $Detail }
     }
     function Mock-Probes {
         param($Azure = (New-AzureAccount -SignedOut), $Basecamp = (New-BasecampAuth -Detail "profile 'x' is not set up"), $Shared = (New-AzureAccount -SignedOut), $SharedBasecamp = (New-BasecampAuth -Detail 'not signed in'))
@@ -175,7 +175,28 @@ Describe 'Login checks and dg-map' {
         ($shared | Where-Object Service -eq 'Azure').State | Should -Be 'Warn'
         ($shared | Where-Object Service -eq 'Basecamp').State | Should -Be 'Warn'
         ($shared | Where-Object Service -eq 'Azure').Remedy | Should -BeLike '*az logout*'
+        ($shared | Where-Object Service -eq 'Basecamp').Remedy | Should -BeLike '*basecamp auth logout (signs out the unnamed default login)*'
         $shared | Where-Object Service -eq 'Azure PowerShell' | Should -BeNullOrEmpty
+    }
+    It 'does not suggest a shared Basecamp logout when the default profile is a workspace''s own' {
+        Mock-Probes -SharedBasecamp (New-BasecampAuth -Account '42' -Resolved 'acme')
+        $bc = Test-DGWorkspaceContext | Where-Object { $_.Workspace -eq '(shared)' -and $_.Service -eq 'Basecamp' }
+        $bc.State | Should -Be 'Info'
+        $bc.Summary | Should -Be 'default profile: acme (acme)'
+        $bc.Detail | Should -BeLike '*do not run basecamp auth logout without a profile*'
+        $bc.Remedy | Should -BeNullOrEmpty
+    }
+    It 'counts an expired Basecamp token as signed in when the CLI can refresh it' -TestCases @(
+        @{ Refreshable = $true; SignedIn = $true; Detail = '' }
+        @{ Refreshable = $false; SignedIn = $false; Detail = 'login expired' }
+    ) {
+        param($Refreshable, $SignedIn, $Detail)
+        $script:BcJson = @{ ok = $true; data = @{ authenticated = $true; expired = $true; refreshable = $Refreshable; account_id = '1000001'; profile = 'acme' } } | ConvertTo-Json -Compress
+        Mock -ModuleName DeviceGuider.Context Invoke-DGTool { [pscustomobject]@{ Found = $true; ExitCode = 0; Output = $script:BcJson } }
+        $b = Get-DGBasecampAuth -ProfileName acme
+        $b.SignedIn | Should -Be $SignedIn
+        $b.Detail | Should -Be $Detail
+        $b.ResolvedProfile | Should -Be 'acme'
     }
     It 'shows the shared Az PowerShell store, which no workspace context can separate' {
         Mock-Probes

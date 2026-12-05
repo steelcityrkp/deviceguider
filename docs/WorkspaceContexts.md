@@ -147,10 +147,21 @@ When every workspace has its own logins, sign out the shared defaults:
 
 ```powershell
 ws-leave
-basecamp auth logout                              # the unnamed default Basecamp login
+basecamp auth logout                              # the unnamed default Basecamp login (see below)
 az logout                                         # the shared Azure CLI login only (Az PowerShell keeps its contexts)
 dg-map                                            # (shared): ✔ signed out
 ```
+
+Without a profile, the Basecamp CLI uses its **default profile** if one is set (`basecamp profile
+list` marks it `default`), and only otherwise the unnamed login. When the default profile is a
+workspace's own, `basecamp auth logout` without a profile signs **that workspace** out (and revokes
+its credential), and the CLI has no way to clear the default. `dg-map` then shows the (shared)
+Basecamp cell as • Info `default profile: <profile> (<ws>)` and suggests no logout: shells without a
+context use that workspace's Basecamp login, which is acceptable or not depending on the workspace.
+
+A Basecamp access token lasts about an hour; an expired token that the CLI can refresh counts as
+signed in (the CLI refreshes it on its next use, or with `basecamp auth refresh`). Only a login that
+cannot be refreshed shows as ✖ `login expired`.
 
 Tools that run outside any workspace context (scheduled tasks, other applications) are then
 signed out of the Azure and Basecamp CLIs; start them from a workspace shell or give them the

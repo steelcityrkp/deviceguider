@@ -219,9 +219,13 @@ function Get-DGAzPowerShellContext {
 }
 
 function Get-DGBasecampAuth {
-    <# Basecamp CLI login for a profile ($null = the unnamed default login). #>
+    <#
+        Basecamp CLI login for a profile ($null = whatever the CLI uses without one: its default
+        profile if one is set, else the unnamed login; ResolvedProfile says which). An expired access
+        token that the CLI can refresh counts as signed in: it is refreshed on the next use.
+    #>
     [CmdletBinding()] param([AllowNull()][string]$ProfileName)
-    $r = [ordered]@{ Profile = $ProfileName; Available = $true; SignedIn = $false; AccountId = ''; Detail = '' }
+    $r = [ordered]@{ Profile = $ProfileName; ResolvedProfile = ''; Available = $true; SignedIn = $false; AccountId = ''; Detail = '' }
     $t = Invoke-DGTool -Name 'basecamp' -Arguments @('auth', 'status', '--json') -Variables @{ BASECAMP_PROFILE = $(if ($ProfileName) { $ProfileName } else { $null }) }
     if (-not $t.Found) { $r.Available = $false; $r.Detail = 'Basecamp CLI (basecamp) is not installed'; return [pscustomobject]$r }
     $j = ConvertFrom-DGToolJson $t.Output
@@ -232,9 +236,11 @@ function Get-DGBasecampAuth {
         return [pscustomobject]$r
     }
     $d = $j.data
-    $r.SignedIn = [bool](Get-DGDefinitionProp $d 'authenticated') -and -not [bool](Get-DGDefinitionProp $d 'expired')
+    $expired = [bool](Get-DGDefinitionProp $d 'expired')
+    $r.SignedIn = [bool](Get-DGDefinitionProp $d 'authenticated') -and (-not $expired -or [bool](Get-DGDefinitionProp $d 'refreshable'))
     $r.AccountId = [string](Get-DGDefinitionProp $d 'account_id')
-    if (-not $r.SignedIn) { $r.Detail = 'not signed in' }
+    $r.ResolvedProfile = [string](Get-DGDefinitionProp $d 'profile')
+    if (-not $r.SignedIn) { $r.Detail = if ($expired) { 'login expired' } else { 'not signed in' } }
     return [pscustomobject]$r
 }
 
@@ -321,7 +327,15 @@ function Test-DGWorkspaceContext {
     }
     if (@($defs | Where-Object Basecamp)) {
         $b = Get-DGBasecampAuth -ProfileName $null
-        if ($b.SignedIn) { New-DGContextResult '(shared)' 'Basecamp' Warn "default login: account $($b.AccountId)" 'the unnamed default Basecamp login is used by any shell or tool without a workspace context' 'Once every workspace has its own profile: basecamp auth logout (without a profile).' }
+        $owner = if ($b.ResolvedProfile) { $defs | Where-Object { $_.Basecamp -and $_.Basecamp.Profile -eq $b.ResolvedProfile } | Select-Object -First 1 } else { $null }
+        if ($b.SignedIn -and $owner) {
+            # The CLI's default profile is a workspace's own: logging out "without a profile" would sign that workspace out.
+            New-DGContextResult '(shared)' 'Basecamp' Info "default profile: $($b.ResolvedProfile) ($($owner.Workspace))" "shells and tools without a workspace context use the Basecamp CLI's default profile, which is workspace $($owner.Workspace)'s; do not run basecamp auth logout without a profile (it would sign $($owner.Workspace) out)"
+        }
+        elseif ($b.SignedIn) {
+            $which = if ($b.ResolvedProfile) { "default profile '$($b.ResolvedProfile)'" } else { 'unnamed default login' }
+            New-DGContextResult '(shared)' 'Basecamp' Warn "default login: account $($b.AccountId)" "the Basecamp CLI's $which is used by any shell or tool without a workspace context" "Once every workspace has its own profile: ws-leave; basecamp auth logout (signs out the $which)."
+        }
         else { New-DGContextResult '(shared)' 'Basecamp' OK 'no default login' $b.Detail }
     }
     if (@($defs | Where-Object { $_.GitHub -and @($_.GitHub.Orgs).Count })) {
