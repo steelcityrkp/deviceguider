@@ -69,6 +69,26 @@ Describe 'Device health settings' {
         { Set-DGHealthSetting -RepoWorkspaces nowhere } | Should -Throw '*Unknown workspace*'
         Set-DGHealthSetting -RepoWorkspaces @() | Select-Object -ExpandProperty RepoWorkspaces | Should -BeNullOrEmpty
     }
+    It 'keeps threshold changes in device.json, merged, and 0 restores the default' {
+        Set-DGHealthSetting -Threshold @{ TempWarnGB = 20; updateWarnDays = 45 } | Out-Null
+        $j = (Get-Content (Join-Path $sb.DGHome 'device.json') -Raw | ConvertFrom-Json).health.thresholds
+        $j.tempWarnGB | Should -Be 20
+        $j.updateWarnDays | Should -Be 45
+        (Get-DGHealthThreshold).TempWarnGB | Should -Be 20
+        (Get-DGHealthThreshold).FreeWarnPercent | Should -Be 15
+        Set-DGHealthSetting -Threshold @{ tempWarnGB = 0 } -LooseDays 30 | Out-Null
+        (Get-DGHealthThreshold).TempWarnGB | Should -Be 10
+        (Get-DGHealthThreshold).UpdateWarnDays | Should -Be 45
+        { Set-DGHealthSetting -Threshold @{ colour = 1 } } | Should -Throw '*Unknown threshold*'
+        { Set-DGHealthSetting -Threshold @{ tempWarnGB = -1 } } | Should -Throw '*positive*'
+    }
+    It 'applies this device''s thresholds to the checks' {
+        Mock-HealthProbes
+        Mock-UpkeepProbes @{ Temp = [pscustomobject]@{ Path = 'C:\Temp'; SizeMB = 15000; Newest = (Get-Date); Partial = $false } }
+        (Get-Check @(Get-DGStabilityCheck) 'Temp folder').Status | Should -Be 'WARN'
+        Set-DGHealthSetting -Threshold @{ tempWarnGB = 20 } | Out-Null
+        (Get-Check @(Get-DGStabilityCheck) 'Temp folder').Status | Should -Be 'INFO'
+    }
     It 'refuses an unknown health field' {
         $p = Join-Path $sb.DGHome 'device.json'
         $d = Get-Content $p -Raw | ConvertFrom-Json

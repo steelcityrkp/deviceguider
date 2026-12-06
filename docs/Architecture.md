@@ -137,7 +137,7 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    "ready to reformat" verdict. v0.10 adds upkeep: updates, restarts, uptime, disk space and
    health, Defender and the firewall. v0.11 adds stability, Temp size, startup programs and
    battery capacity. v0.12 adds the `devices.json` drop list ("never reinstall", flagged
-   at startup). Next: elevated readings in one step, configurable thresholds.
+   at startup). v0.14: per-device thresholds. Next: elevated readings in one step.
 3. **Credential recovery planning.** For each provider and account: recovery path, MFA
    factors, where secrets live. Metadata only. First step (v0.7): `dg-health -Confirmed
    AccountRecovery` records the date it was checked by hand.

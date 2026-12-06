@@ -13,7 +13,8 @@ Upkeep never changes the reformat verdict.
 - Phase 2 (v0.10): upkeep.
 - Phase 3 (v0.11): stability, space, startup and battery.
 - v0.12: the drop list (see [DeviceManifest.md](DeviceManifest.md#the-drop-list)).
-- Later: elevated readings in one step, configurable thresholds (see [Architecture.md](Architecture.md#roadmap)).
+- v0.14: per-device thresholds (`dg-health-config -Threshold`).
+- Later: elevated readings in one step (see [Architecture.md](Architecture.md#roadmap)).
 
 Nothing needs administrator rights.
 
@@ -76,7 +77,21 @@ dg-health-config -RepoWorkspaces home          # check repositories in these wor
 dg-health-config -RepoWorkspaces @()           # check none
 dg-health-config -IgnoreLoose D:\Media         # never report this folder as loose data
 dg-health-config -LooseMinimumMB 500 -LooseDays 30
+dg-health-config -Threshold @{ tempWarnGB = 20; updateWarnDays = 45 }   # change upkeep thresholds
+dg-health-config -Threshold @{ tempWarnGB = 0 }                          # 0 restores the default
 ```
+
+**Upkeep thresholds** (defaults; change them per device with `-Threshold`):
+
+| Threshold | Default | | Threshold | Default |
+|---|---|---|---|---|
+| `updateWarnDays` | 35 | | `shutdownWarnCount` | 2 |
+| `rebootPendingWarnDays` | 3 | | `crashLoopCount` | 5 |
+| `uptimeInfoDays` | 14 | | `tempInfoGB` | 2 |
+| `freeWarnPercent` | 15 | | `tempWarnGB` | 10 |
+| `freeFailPercent` | 5 | | `startupInfoCount` | 15 |
+| `signatureWarnDays` | 3 | | `batteryInfoPercent` | 80 |
+| `fullScanInfoDays` | 90 | | `batteryWarnPercent` | 60 |
 
 **No repositories are checked until workspaces are chosen.** A device can hold workspaces for
 several organizations, and their owners may not want them read from another context.
@@ -84,7 +99,7 @@ several organizations, and their owners may not want them read from another cont
 In `device.json`:
 
 ```json
-"health": { "repoWorkspaces": ["home"], "looseIgnore": ["D:\\Media"], "looseMinimumMB": 100, "looseDays": 90 }
+"health": { "repoWorkspaces": ["home"], "looseIgnore": ["D:\\Media"], "looseMinimumMB": 100, "looseDays": 90, "thresholds": { "tempWarnGB": 20 } }
 ```
 
 ## Where results show up

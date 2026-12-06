@@ -58,14 +58,34 @@ function Get-DGHealthSetting {
         LooseIgnore    = @(& $get 'looseIgnore' @() | ForEach-Object { [string]$_ })
         LooseMinimumMB = [int](& $get 'looseMinimumMB' 100)
         LooseDays      = [int](& $get 'looseDays' 90)
+        Thresholds     = [ordered]@{}
     }
     if ($h) {
         foreach ($k in @($h.PSObject.Properties | ForEach-Object { $_.Name })) {
-            if ($k -notin 'repoWorkspaces', 'looseIgnore', 'looseMinimumMB', 'looseDays') { throw "Device profile 'health': unknown field '$k'." }
+            if ($k -notin 'repoWorkspaces', 'looseIgnore', 'looseMinimumMB', 'looseDays', 'thresholds') { throw "Device profile 'health': unknown field '$k'." }
+        }
+        $th = & $get 'thresholds' $null
+        foreach ($p in @(if ($th) { $th.PSObject.Properties })) {
+            $key = $script:DGUpkeepThreshold.Keys | Where-Object { $_ -eq $p.Name } | Select-Object -First 1   # case-insensitive
+            if (-not $key) { throw "Device profile 'health': unknown threshold '$($p.Name)'. Known: $((ConvertTo-DGThresholdName $script:DGUpkeepThreshold.Keys | Sort-Object) -join ', ')." }
+            $v = $p.Value -as [double]
+            if ($null -eq $v -or $v -le 0) { throw "Device profile 'health': threshold '$($p.Name)' must be a positive number." }
+            $s.Thresholds[$key] = $v
         }
     }
     if ($s.LooseMinimumMB -lt 1 -or $s.LooseDays -lt 1) { throw "Device profile 'health': looseMinimumMB and looseDays must be positive." }
     return $s
+}
+
+function ConvertTo-DGThresholdName([string[]]$Key) { foreach ($k in $Key) { $k.Substring(0, 1).ToLowerInvariant() + $k.Substring(1) } }
+
+function Get-DGHealthThreshold {
+    <# The upkeep thresholds in effect: the defaults, with this device's device.json 'health.thresholds' over them. #>
+    [CmdletBinding()] param()
+    $t = @{} + $script:DGUpkeepThreshold
+    $own = (Get-DGHealthSetting).Thresholds
+    foreach ($k in $own.Keys) { $t[$k] = $own[$k] }
+    return $t
 }
 
 function Set-DGHealthSetting {
@@ -74,13 +94,25 @@ function Set-DGHealthSetting {
         -RepoWorkspaces rkp       check repositories in these workspaces (replaces the list; @() for none)
         -IgnoreLoose C:\Media     never report these folders as loose data (added to the list)
         -LooseMinimumMB / -LooseDays   what counts as loose data (default: over 100 MB, changed in 90 days)
+        -Threshold @{ tempWarnGB = 20 }   change upkeep thresholds (merged; a value of 0 restores the default)
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([AllowEmptyCollection()][string[]]$RepoWorkspaces, [string[]]$IgnoreLoose, [int]$LooseMinimumMB, [int]$LooseDays)
+    param([AllowEmptyCollection()][string[]]$RepoWorkspaces, [string[]]$IgnoreLoose, [int]$LooseMinimumMB, [int]$LooseDays, [hashtable]$Threshold)
     $path = Get-DGDevicePath
     $device = Read-DGJson -Path $path -Description 'Device profile'
     $current = Get-DGHealthSetting
     $h = [ordered]@{ repoWorkspaces = $current.RepoWorkspaces; looseIgnore = $current.LooseIgnore; looseMinimumMB = $current.LooseMinimumMB; looseDays = $current.LooseDays }
+    $th = [ordered]@{}
+    foreach ($k in $current.Thresholds.Keys) { $th[(ConvertTo-DGThresholdName $k)] = $current.Thresholds[$k] }
+    foreach ($k in @(if ($Threshold) { $Threshold.Keys })) {
+        $key = $script:DGUpkeepThreshold.Keys | Where-Object { $_ -eq $k } | Select-Object -First 1
+        if (-not $key) { throw "Unknown threshold '$k'. Known: $((ConvertTo-DGThresholdName $script:DGUpkeepThreshold.Keys | Sort-Object) -join ', ')." }
+        $name = ConvertTo-DGThresholdName $key
+        $v = $Threshold[$k] -as [double]
+        if ($null -eq $v -or $v -lt 0) { throw "Threshold '$k' must be a positive number (0 restores the default)." }
+        if ($v -eq 0) { $th.Remove($name) } else { $th[$name] = $v }
+    }
+    if ($th.Count) { $h.thresholds = [pscustomobject]$th }
     if ($PSBoundParameters.ContainsKey('RepoWorkspaces')) {
         $known = @(Get-DGWorkspace).Id
         $ids = @($RepoWorkspaces | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
@@ -330,7 +362,7 @@ function Get-DGUpkeepCheck {
     <# Phase 2 checks (Areas Updates, Uptime, Disk, Security). Read-only, no administrator rights. #>
     [CmdletBinding()] param()
     $now = Get-Date
-    $t = $script:DGUpkeepThreshold
+    $t = Get-DGHealthThreshold
 
     # Updates
     $u = Get-DGUpdateHistory
@@ -394,7 +426,7 @@ function Get-DGUpkeepCheck {
 function Get-DGStabilityCheck {
     <# Phase 3 checks (Areas Stability, Space, Startup, Battery). Read-only, no administrator rights. #>
     [CmdletBinding()] param()
-    $t = $script:DGUpkeepThreshold
+    $t = Get-DGHealthThreshold
 
     # Stability (30 days)
     $e = Get-DGStabilityEvent
