@@ -110,6 +110,28 @@ Describe 'Device manifest' {
         Set-DGDeviceRole dev
         @(Get-DGDeviceItem).Id | Should -Contain 'Globex.DevTool'
     }
+    It 'never plans an item on the drop list, wherever it comes from' {
+        $m = Get-StandardManifest
+        $m.drop = @(@{ name = 'Example App'; kind = 'winget'; id = 'example.app'; reason = 'not used' }, @{ name = 'Chatty'; match = @('Chatty*') })
+        Set-Manifest $m
+        Set-WorkspaceDevice globex @{ items = @(@{ kind = 'winget'; id = 'Example.App' }) }
+        @(Get-DGDeviceItem).Id | Should -Not -Contain 'Example.App'
+        @(Get-DGDeviceItem).Id | Should -Contain 'Git.Git'
+        $d = @(Get-DGDeviceDrop)
+        $d.Name | Should -Be @('Example App', 'Chatty')
+        $d[1].Match | Should -Be @('Chatty*')
+    }
+    It 'refuses an invalid drop entry' -TestCases @(
+        @{ Entry = @{ kind = 'winget'; id = 'x' }; Error = "*needs a 'name'*" }
+        @{ Entry = @{ name = 'X'; kind = 'winget' }; Error = "*both 'kind' and 'id'*" }
+        @{ Entry = @{ name = 'X' }; Error = "*or 'match'*" }
+        @{ Entry = @{ name = 'X'; kind = 'apt'; id = 'x' }; Error = '*not one of*' }
+        @{ Entry = @{ name = 'X'; match = 'X*'; colour = 1 }; Error = '*unknown field*' }
+    ) {
+        param($Entry, $Error)
+        Set-Manifest @{ schemaVersion = 1; roles = @{ base = @{ items = @() } }; drop = @($Entry) }
+        { Test-DGDeviceManifest } | Should -Throw $Error
+    }
     It 'refuses a role that is not in the manifest' {
         Set-Manifest (Get-StandardManifest)
         { Set-DGDeviceRole gaming } | Should -Throw "*'gaming' is not in devices.json*"

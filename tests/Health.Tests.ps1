@@ -292,6 +292,15 @@ Describe 'Device health stability, space, startup and battery (phase 3)' {
         Mock-UpkeepProbes @{ Battery = $null }
         Get-Check @(Get-DGStabilityCheck) 'Battery capacity' | Should -BeNullOrEmpty
     }
+    It 'warns when a dropped program still starts at sign-in, and stays quiet without a drop list' {
+        Get-Check @(Get-DGStabilityCheck) 'Dropped but starting' | Should -BeNullOrEmpty
+        @{ schemaVersion = 1; roles = @{ base = @{ items = @() } }; drop = @(@{ name = 'Chatty assistant'; match = @('Chatty*') }) } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $sb.ConfigRoot 'devices.json') -Encoding utf8
+        (Get-Check @(Get-DGStabilityCheck) 'Dropped but starting').Status | Should -Be 'OK'
+        Mock-UpkeepProbes @{ Startup = @('OneDrive', 'ChattyTray', 'ChattyService') }
+        $r = Get-Check @(Get-DGStabilityCheck) 'Dropped but starting'
+        $r.Status | Should -Be 'WARN'
+        $r.Detail | Should -Be 'Chatty assistant (ChattyTray, ChattyService)'
+    }
     It 'never lets phase 3 block the reformat verdict' {
         Mock-UpkeepProbes @{ Events = [pscustomobject]@{ UnexpectedShutdowns = 10; Crashes = 0; CrashesByApp = @() } }
         Confirm-All

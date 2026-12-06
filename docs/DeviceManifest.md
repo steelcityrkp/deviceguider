@@ -84,6 +84,27 @@ would any script you run.
   upgrades either.
 - **Failures:** a failed install is reported and the run continues. Re-run `dg-device` to retry.
 
+## The drop list
+
+`devices.json` can hold a `drop` list: things decided **not** to keep on any device.
+"Drop" means **never (re)install**. DeviceGuider **never removes anything** itself.
+
+```json
+"drop": [
+  { "name": "Example assistant", "match": ["ExampleAssistant*"], "reason": "crashes; not used" },
+  { "name": "Example tool", "kind": "winget", "id": "Example.Tool", "match": ["Example Tool*"] }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required. What it is, in words |
+| `kind` + `id` | A manifest item (same kinds as above). `dg-device` never plans it, even if a role or workspace lists it |
+| `match` | Wildcards for startup program names. `dg-health` warns when a dropped program still starts at sign-in |
+| `reason` | Why it was dropped, for the record |
+
+An entry needs `kind` and `id`, or `match`, or both.
+
 ## Upgrading manifest items (`-Upgrade`)
 
 ```powershell

@@ -16,6 +16,7 @@
     optional install command from the configuration), windows (named Windows settings), git (global
     git settings). An item may add 'roles' (only on devices with one of them) and 'detect', a PowerShell test that finds it when its own probe cannot
     (an app installed outside winget). Any item can be check-only ("install": false) with a "remedy" to show instead.
+    devices.json may also hold a 'drop' list: things never to (re)install. Nothing is removed automatically.
 #>
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -90,7 +91,7 @@ function Get-DGDeviceManifest {
     $what = 'Device manifest (devices.json)'
     $j = Read-DGJson -Path $path -Description $what
     if ((Get-DGDefinitionProp $j 'schemaVersion') -ne 1) { throw "${what}: unsupported or missing schemaVersion (expected 1)." }
-    foreach ($k in @($j.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin 'schemaVersion', 'description', 'roles') { throw "${what}: unknown field '$k'." } }
+    foreach ($k in @($j.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin 'schemaVersion', 'description', 'roles', 'drop') { throw "${what}: unknown field '$k'." } }
     $r = Get-DGDefinitionProp $j 'roles'
     foreach ($role in @(if ($r) { $r.PSObject.Properties })) {
         if ($role.Name -notmatch '^[a-z][a-z0-9-]*$') { throw "${what}: role name '$($role.Name)' must be lowercase letters, digits and '-'." }
@@ -98,6 +99,32 @@ function Get-DGDeviceManifest {
         $roles[$role.Name] = [pscustomobject]@{ Description = [string](Get-DGDefinitionProp $role.Value 'description'); Items = $items }
     }
     return $roles
+}
+
+function Get-DGDeviceDrop {
+    <#
+        The 'drop' list in config/devices.json: things I decided not to keep. "Drop" means never
+        (re)install; nothing is removed automatically. Each entry: name (required); kind + id (a
+        manifest item that dg-device then never plans); match (wildcards for startup program names,
+        reported by dg-health); reason.
+    #>
+    [CmdletBinding()] param()
+    $path = Get-DGDeviceManifestPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    $what = 'Device manifest (devices.json), drop'
+    $j = Read-DGJson -Path $path -Description 'Device manifest (devices.json)'
+    foreach ($raw in @(Get-DGDefinitionProp $j 'drop' | Where-Object { $null -ne $_ })) {
+        $p = { param($n) Get-DGDefinitionProp $raw $n }
+        foreach ($k in @($raw.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin 'name', 'kind', 'id', 'match', 'reason') { throw "${what}: unknown field '$k'." } }
+        $name = [string](& $p 'name')
+        if (-not $name) { throw "${what}: every entry needs a 'name'." }
+        $kind = [string](& $p 'kind'); $id = [string](& $p 'id')
+        if (($kind -and -not $id) -or ($id -and -not $kind)) { throw "${what}: '$name' needs both 'kind' and 'id', or neither." }
+        if ($kind -and $kind -notin $script:DGDeviceKinds) { throw "${what}: '$name': kind '$kind' is not one of $($script:DGDeviceKinds -join ', ')." }
+        $match = @(& $p 'match' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        if (-not $id -and -not $match) { throw "${what}: '$name' needs 'kind' and 'id', or 'match', or both." }
+        [pscustomobject]@{ Name = $name; Kind = $kind; Id = $id; Match = $match; Reason = [string](& $p 'reason') }
+    }
 }
 
 function Get-DGDeviceRole {
@@ -131,6 +158,7 @@ function Test-DGDeviceManifest {
     <# Validates devices.json and every workspace's device section (Install.ps1 runs this before installing). #>
     [CmdletBinding()] param()
     $null = Get-DGDeviceManifest
+    $null = @(Get-DGDeviceDrop)
     $null = @(Get-DGWorkspaceDeviceItem)
 }
 
@@ -149,6 +177,10 @@ function Get-DGDeviceItem {
     foreach ($i in Get-DGWorkspaceDeviceItem) { $all.Add($i) }
     # An item with 'roles' applies only to devices with at least one of them.
     $all = @($all | Where-Object { -not $_.Roles.Count -or @($_.Roles | Where-Object { $_ -in $roles }).Count })
+    # Dropped items are never planned, so never (re)installed or upgraded.
+    $dropped = @{}
+    foreach ($d in @(Get-DGDeviceDrop | Where-Object Id)) { $dropped["$($d.Kind):$($d.Id)".ToLowerInvariant()] = $d.Name }
+    $all = @($all | Where-Object { -not $dropped.ContainsKey("$($_.Kind):$($_.Id)".ToLowerInvariant()) })
     $seen = @{}
     foreach ($i in $all) {
         $key = "$($i.Kind):$($i.Id)".ToLowerInvariant()

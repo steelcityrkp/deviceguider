@@ -12,8 +12,8 @@ Upkeep never changes the reformat verdict.
 - Phase 1 (v0.7): preservation and encryption.
 - Phase 2 (v0.10): upkeep.
 - Phase 3 (v0.11): stability, space, startup and battery.
-- Later: elevated readings in one step, configurable thresholds, a `drop` list for startup
-  programs (see [Architecture.md](Architecture.md#roadmap)).
+- v0.12: the drop list (see [DeviceManifest.md](DeviceManifest.md#the-drop-list)).
+- Later: elevated readings in one step, configurable thresholds (see [Architecture.md](Architecture.md#roadmap)).
 
 Nothing needs administrator rights.
 
@@ -52,6 +52,7 @@ Nothing needs administrator rights.
 | Stability | App crashes | INFO when one app crashed more than 5 times in 30 days (app names and counts only) |
 | Space | Temp folder | INFO over 2 GB, WARN over 10 GB (sized for at most 15 seconds) |
 | Startup | Startup programs | INFO when more than 15 start at sign-in (names only) |
+| Startup | Dropped but starting | A program on the `devices.json` drop list still starts at sign-in (shown only when the drop list has `match` entries) |
 | Battery | Battery capacity | Laptops only: INFO under 80% of design capacity, WARN under 60% (`powercfg /batteryreport`, a temporary file deleted at once) |
 | Verdict | Ready to reformat | Any preservation or encryption warning above, except drive encryption itself. Upkeep never blocks it |
 

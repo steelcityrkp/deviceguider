@@ -420,6 +420,16 @@ function Get-DGStabilityCheck {
     $items = @(Get-DGStartupItem)
     $st = if ($items.Count -gt $t.StartupInfoCount) { 'INFO' } else { 'OK' }
     New-DGCheck 'Startup' 'Startup programs' $st "$($items.Count)$(if ($items) { ": $($items -join ', ')" })" $(if ($st -eq 'INFO') { 'Task Manager > Startup apps: turn off what you do not need at sign-in.' } else { '' })
+    # Programs on the devices.json drop list that still start at sign-in.
+    $drops = @(); try { $drops = @(Get-DGDeviceDrop | Where-Object { $_.Match.Count }) } catch { }
+    if ($drops) {
+        $hits = @(foreach ($d in $drops) {
+                $m = @($items | Where-Object { $n = $_; @($d.Match | Where-Object { $n -like $_ }).Count })
+                if ($m) { "$($d.Name) ($($m -join ', '))" }
+            })
+        if ($hits) { New-DGCheck 'Startup' 'Dropped but starting' WARN ($hits -join '; ') 'Turn them off in Task Manager > Startup apps, or uninstall them (Settings > Apps). DeviceGuider never removes anything itself.' }
+        else { New-DGCheck 'Startup' 'Dropped but starting' OK "none of $($drops.Count) dropped program(s) start at sign-in" }
+    }
 
     # Battery (laptops only)
     $b = Get-DGBatteryCapacity
