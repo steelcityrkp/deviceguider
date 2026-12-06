@@ -135,8 +135,9 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    on verified preservation.** First version (v0.7): `dg-health`, see [DeviceHealth.md](DeviceHealth.md):
    repositories, known folders, loose data, encryption and recovery confirmations, with a
    "ready to reformat" verdict. v0.10 adds upkeep: updates, restarts, uptime, disk space and
-   health, Defender and the firewall. Next: stability, space, startup and battery checks, and
-   elevated readings in one step.
+   health, Defender and the firewall. v0.11 adds stability, Temp size, startup programs and
+   battery capacity. Next: elevated readings in one step, configurable thresholds, a startup
+   `drop` list.
 3. **Credential recovery planning.** For each provider and account: recovery path, MFA
    factors, where secrets live. Metadata only. First step (v0.7): `dg-health -Confirmed
    AccountRecovery` records the date it was checked by hand.

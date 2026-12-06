@@ -6,12 +6,14 @@ folder names, sizes and dates, check results. It never records file contents, se
 keys or recovery codes.
 
 It also reports the device's **upkeep**: updates and restarts, uptime, disk space and health,
-Microsoft Defender and the firewall. Upkeep never changes the reformat verdict.
+Microsoft Defender and the firewall, stability, the Temp folder, startup programs and the battery.
+Upkeep never changes the reformat verdict.
 
 - Phase 1 (v0.7): preservation and encryption.
 - Phase 2 (v0.10): upkeep.
-- Later: stability, space, startup and battery, and elevated readings in one step (see
-  [Architecture.md](Architecture.md#roadmap)).
+- Phase 3 (v0.11): stability, space, startup and battery.
+- Later: elevated readings in one step, configurable thresholds, a `drop` list for startup
+  programs (see [Architecture.md](Architecture.md#roadmap)).
 
 Nothing needs administrator rights.
 
@@ -46,6 +48,11 @@ Nothing needs administrator rights.
 | Security | Full scan | INFO when never run, or more than 90 days ago |
 | Security | Antivirus | INFO instead of the three Defender checks when Defender is passive or unreadable (another antivirus is active) |
 | Security | Firewall | FAIL when any firewall profile is off |
+| Stability | Unexpected shutdowns | More than 2 (Kernel-Power 41) in 30 days |
+| Stability | App crashes | INFO when one app crashed more than 5 times in 30 days (app names and counts only) |
+| Space | Temp folder | INFO over 2 GB, WARN over 10 GB (sized for at most 15 seconds) |
+| Startup | Startup programs | INFO when more than 15 start at sign-in (names only) |
+| Battery | Battery capacity | Laptops only: INFO under 80% of design capacity, WARN under 60% (`powercfg /batteryreport`, a temporary file deleted at once) |
 | Verdict | Ready to reformat | Any preservation or encryption warning above, except drive encryption itself. Upkeep never blocks it |
 
 **The loose-data scan skips:**

@@ -5,7 +5,8 @@
     Phase 1: would anything be lost if this device were reformatted today, and can its encryption be
     undone safely? (the 'Ready to reformat' verdict)
     Phase 2: upkeep: updates and restarts, uptime, disk space and health, Defender and the firewall.
-    Upkeep is reported, but never blocks the verdict.
+    Phase 3: stability (unexpected shutdowns, app crashes), Temp size, startup programs, battery.
+    Upkeep (phases 2 and 3) is reported, but never blocks the verdict.
 
     - dg-health                  runs the checks (read-only; can take a minute: it sizes folders)
     - dg-health -Record          also saves a snapshot (check results only) for dg-map and dg-doctor
@@ -33,6 +34,9 @@ $script:DGHealthMaxAgeDays = 365
 $script:DGUpkeepThreshold = @{
     UpdateWarnDays = 35; RebootPendingWarnDays = 3; UptimeInfoDays = 14
     FreeWarnPercent = 15; FreeFailPercent = 5; SignatureWarnDays = 3; FullScanInfoDays = 90
+    # Phase 3
+    ShutdownWarnCount = 2; CrashLoopCount = 5; TempInfoGB = 2; TempWarnGB = 10; StartupInfoCount = 15
+    BatteryInfoPercent = 80; BatteryWarnPercent = 60
 }
 $script:DGHealthSnapshotsKept = 26
 # Top-level folders of the system drive that are not personal data.
@@ -265,6 +269,48 @@ function Get-DGDefenderStatus {
     catch { $null }
 }
 
+# Phase 3 probes: stability, space, startup, battery.
+
+function Get-DGStabilityEvent {
+    <# Unexpected shutdowns (Kernel-Power 41) and application crashes (Application Error 1000) in the last N days: counts and app names only. #>
+    [CmdletBinding()] param([int]$Days = 30)
+    $since = (Get-Date).AddDays(-$Days)
+    $shut = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $since } -ErrorAction SilentlyContinue)
+    $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue)
+    $byApp = @($crash | Group-Object { try { [string]$_.Properties[0].Value } catch { 'unknown' } } | Sort-Object Count -Descending | ForEach-Object { [pscustomobject]@{ App = $_.Name; Count = $_.Count } })
+    [pscustomobject]@{ UnexpectedShutdowns = $shut.Count; Crashes = $crash.Count; CrashesByApp = $byApp }
+}
+
+function Get-DGTempSize {
+    <# Size of this user's Temp folder (time-limited). #>
+    [CmdletBinding()] param()
+    if (-not $env:TEMP -or -not (Test-Path -LiteralPath $env:TEMP)) { return $null }
+    Get-DGFolderSize -Path $env:TEMP
+}
+
+function Get-DGStartupItem {
+    <# Programs that start at sign-in: names only (Win32_StartupCommand). #>
+    [CmdletBinding()] param()
+    try { Get-CimInstance -ClassName Win32_StartupCommand -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Where-Object { $_ } | Sort-Object -Unique } catch { }
+}
+
+function Get-DGBatteryCapacity {
+    <# Design and full-charge capacity (mWh) from powercfg's battery report, or $null without a battery. Writes nothing lasting. #>
+    [CmdletBinding()] param()
+    if (-not @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)) { return $null }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("dg-battery-$([guid]::NewGuid()).xml")
+    try {
+        $null = & powercfg.exe /batteryreport /xml /output $tmp 2>&1
+        if (-not (Test-Path -LiteralPath $tmp)) { return $null }
+        [xml]$x = Get-Content -LiteralPath $tmp -Raw
+        $b = @($x.BatteryReport.Batteries.Battery)[0]
+        if (-not $b) { return $null }
+        [pscustomobject]@{ DesignMWh = [long]$b.DesignCapacity; FullChargeMWh = [long]$b.FullChargeCapacity }
+    }
+    catch { $null }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+}
+
 function Get-DGFirewallProfile {
     <# Windows Firewall profiles: name and whether each is on. #>
     [CmdletBinding()] param()
@@ -345,8 +391,47 @@ function Get-DGUpkeepCheck {
     }
 }
 
+function Get-DGStabilityCheck {
+    <# Phase 3 checks (Areas Stability, Space, Startup, Battery). Read-only, no administrator rights. #>
+    [CmdletBinding()] param()
+    $t = $script:DGUpkeepThreshold
+
+    # Stability (30 days)
+    $e = Get-DGStabilityEvent
+    if (-not $e) { New-DGCheck 'Stability' 'Unexpected shutdowns' INFO 'event logs not readable' }
+    else {
+        $st = if ($e.UnexpectedShutdowns -gt $t.ShutdownWarnCount) { 'WARN' } else { 'OK' }
+        New-DGCheck 'Stability' 'Unexpected shutdowns' $st "$($e.UnexpectedShutdowns) in 30 days" $(if ($st -eq 'WARN') { 'Look for a pattern: power, heat, drivers. Event Viewer > System, Kernel-Power 41.' } else { '' })
+        $loops = @($e.CrashesByApp | Where-Object { $_.Count -gt $t.CrashLoopCount })
+        if ($loops) { New-DGCheck 'Stability' 'App crashes' INFO "$($e.Crashes) in 30 days; repeated: $(($loops | ForEach-Object { "$($_.App) ($($_.Count))" }) -join ', ')" 'Update, repair or uninstall the repeating app.' }
+        else { New-DGCheck 'Stability' 'App crashes' OK "$($e.Crashes) in 30 days, none repeating" }
+    }
+
+    # Space: Temp
+    $tmp = Get-DGTempSize
+    if (-not $tmp) { New-DGCheck 'Space' 'Temp folder' INFO 'not readable' }
+    else {
+        $gb = [math]::Round($tmp.SizeMB / 1024, 1)
+        $st = if ($gb -gt $t.TempWarnGB) { 'WARN' } elseif ($gb -gt $t.TempInfoGB) { 'INFO' } else { 'OK' }
+        New-DGCheck 'Space' 'Temp folder' $st "$(if ($tmp.Partial) { 'at least ' })$gb GB" $(if ($st -ne 'OK') { 'Settings > System > Storage > Temporary files, or Disk Cleanup.' } else { '' })
+    }
+
+    # Startup
+    $items = @(Get-DGStartupItem)
+    $st = if ($items.Count -gt $t.StartupInfoCount) { 'INFO' } else { 'OK' }
+    New-DGCheck 'Startup' 'Startup programs' $st "$($items.Count)$(if ($items) { ": $($items -join ', ')" })" $(if ($st -eq 'INFO') { 'Task Manager > Startup apps: turn off what you do not need at sign-in.' } else { '' })
+
+    # Battery (laptops only)
+    $b = Get-DGBatteryCapacity
+    if ($b -and $b.DesignMWh -gt 0) {
+        $pct = [math]::Round(100 * $b.FullChargeMWh / $b.DesignMWh)
+        $st = if ($pct -lt $t.BatteryWarnPercent) { 'WARN' } elseif ($pct -lt $t.BatteryInfoPercent) { 'INFO' } else { 'OK' }
+        New-DGCheck 'Battery' 'Battery capacity' $st "$pct% of design ($($b.FullChargeMWh) of $($b.DesignMWh) mWh)" $(if ($st -ne 'OK') { 'Plan a battery replacement; avoid long periods at 100% charge.' } else { '' })
+    }
+}
+
 function Get-DGHealthCheck {
-    <# All checks as check objects (Areas Preservation, Encryption, Updates, Uptime, Disk, Security, Verdict). Read-only. #>
+    <# All checks as check objects (Areas Preservation, Encryption, Updates, Uptime, Disk, Security, Stability, Space, Startup, Battery, Verdict). Read-only. #>
     [CmdletBinding()] param()
     $s = Get-DGHealthSetting
     $checks = [System.Collections.Generic.List[object]]::new()
@@ -418,9 +503,11 @@ function Get-DGHealthCheck {
 
     # Phase 2: updates, uptime, disk, security. These report the device's upkeep; they do not block a reformat.
     foreach ($c in (Get-DGUpkeepCheck)) { $checks.Add($c) }
+    # Phase 3: stability, space, startup, battery. Also upkeep: never blocks the verdict.
+    foreach ($c in (Get-DGStabilityCheck)) { $checks.Add($c) }
 
     # Group by area for the report (stable: checks keep their order within an area).
-    $order = @{ Preservation = 0; Encryption = 1; Updates = 2; Uptime = 3; Disk = 4; Security = 5 }
+    $order = @{ Preservation = 0; Encryption = 1; Updates = 2; Uptime = 3; Disk = 4; Security = 5; Stability = 6; Space = 7; Startup = 8; Battery = 9 }
     $checks = [System.Collections.Generic.List[object]]@($checks | Sort-Object -Stable { $order[$_.Area] })
 
     # Verdict: only what a reformat could lose (preservation and recovery), not upkeep.

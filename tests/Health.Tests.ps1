@@ -29,6 +29,10 @@ BeforeAll {
             Disks    = @([pscustomobject]@{ Name = 'NVMe disk'; Health = 'Healthy' })
             Defender = [pscustomobject]@{ RealTimeProtection = $true; SignatureAgeDays = 0; FullScanAgeDays = 10; Mode = 'Normal' }
             Firewall = @('Domain', 'Private', 'Public' | ForEach-Object { [pscustomobject]@{ Name = $_; Enabled = $true } })
+            Events   = [pscustomobject]@{ UnexpectedShutdowns = 0; Crashes = 1; CrashesByApp = @([pscustomobject]@{ App = 'app.exe'; Count = 1 }) }
+            Temp     = [pscustomobject]@{ Path = 'C:\Temp'; SizeMB = 300; Newest = (Get-Date); Partial = $false }
+            Startup  = @('OneDrive', 'Security notification')
+            Battery  = [pscustomobject]@{ DesignMWh = 60000; FullChargeMWh = 55000 }
         }
         foreach ($k in $Set.Keys) { $script:Up[$k] = $Set[$k] }
         Mock -ModuleName DeviceGuider.Health Get-DGUpdateHistory { $script:Up.Update }
@@ -38,6 +42,10 @@ BeforeAll {
         Mock -ModuleName DeviceGuider.Health Get-DGPhysicalDiskHealth { $script:Up.Disks }
         Mock -ModuleName DeviceGuider.Health Get-DGDefenderStatus { $script:Up.Defender }
         Mock -ModuleName DeviceGuider.Health Get-DGFirewallProfile { $script:Up.Firewall }
+        Mock -ModuleName DeviceGuider.Health Get-DGStabilityEvent { $script:Up.Events }
+        Mock -ModuleName DeviceGuider.Health Get-DGTempSize { $script:Up.Temp }
+        Mock -ModuleName DeviceGuider.Health Get-DGStartupItem { $script:Up.Startup }
+        Mock -ModuleName DeviceGuider.Health Get-DGBatteryCapacity { $script:Up.Battery }
     }
     function Get-Check([object[]]$Checks, [string]$Name) { $Checks | Where-Object Check -eq $Name }
     function Confirm-All { Confirm-DGHealthItem -Name RecoveryKey; Confirm-DGHealthItem -Name AccountRecovery }
@@ -238,6 +246,56 @@ Describe 'Device health upkeep (phase 2)' {
         $row = Test-DGHealthState
         $row.State | Should -Be 'Warn'
         $row.Detail | Should -BeLike '*Disk health*'
+    }
+}
+
+Describe 'Device health stability, space, startup and battery (phase 3)' {
+    BeforeEach { $script:sb = New-DGTestSandbox; Mock-HealthProbes }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'reports a healthy device as OK in every phase 3 area' {
+        $c = @(Get-DGStabilityCheck)
+        ($c | Select-Object -ExpandProperty Area -Unique) | Should -Be @('Stability', 'Space', 'Startup', 'Battery')
+        @($c | Where-Object Status -ne 'OK') | Should -BeNullOrEmpty
+        (Get-Check $c 'Battery capacity').Detail | Should -Be '92% of design (55000 of 60000 mWh)'
+    }
+    It 'warns after more than two unexpected shutdowns, and names repeating crashes' {
+        Mock-UpkeepProbes @{ Events = [pscustomobject]@{ UnexpectedShutdowns = 3; Crashes = 9; CrashesByApp = @([pscustomobject]@{ App = 'loop.exe'; Count = 8 }, [pscustomobject]@{ App = 'once.exe'; Count = 1 }) } }
+        $c = @(Get-DGStabilityCheck)
+        (Get-Check $c 'Unexpected shutdowns').Status | Should -Be 'WARN'
+        $r = Get-Check $c 'App crashes'
+        $r.Status | Should -Be 'INFO'
+        $r.Detail | Should -Be '9 in 30 days; repeated: loop.exe (8)'
+    }
+    It 'grades the Temp folder: <MB> MB is <Status>' -TestCases @(
+        @{ MB = 1000; Status = 'OK' }
+        @{ MB = 5000; Status = 'INFO' }
+        @{ MB = 23000; Status = 'WARN' }
+    ) {
+        param($MB, $Status)
+        Mock-UpkeepProbes @{ Temp = [pscustomobject]@{ Path = 'C:\Temp'; SizeMB = $MB; Newest = (Get-Date); Partial = $false } }
+        (Get-Check @(Get-DGStabilityCheck) 'Temp folder').Status | Should -Be $Status
+    }
+    It 'notes many startup programs and lists them by name' {
+        Mock-UpkeepProbes @{ Startup = @(1..16 | ForEach-Object { "App$_" }) }
+        $r = Get-Check @(Get-DGStabilityCheck) 'Startup programs'
+        $r.Status | Should -Be 'INFO'
+        $r.Detail | Should -BeLike '16: App1, *'
+    }
+    It 'grades battery capacity, and skips it without a battery' -TestCases @(
+        @{ Full = 45000; Status = 'INFO' }
+        @{ Full = 30000; Status = 'WARN' }
+    ) {
+        param($Full, $Status)
+        Mock-UpkeepProbes @{ Battery = [pscustomobject]@{ DesignMWh = 60000; FullChargeMWh = $Full } }
+        (Get-Check @(Get-DGStabilityCheck) 'Battery capacity').Status | Should -Be $Status
+        Mock-UpkeepProbes @{ Battery = $null }
+        Get-Check @(Get-DGStabilityCheck) 'Battery capacity' | Should -BeNullOrEmpty
+    }
+    It 'never lets phase 3 block the reformat verdict' {
+        Mock-UpkeepProbes @{ Events = [pscustomobject]@{ UnexpectedShutdowns = 10; Crashes = 0; CrashesByApp = @() } }
+        Confirm-All
+        (Get-Check (Get-DGHealthCheck) 'Ready to reformat').Status | Should -Be 'OK'
     }
 }
 
