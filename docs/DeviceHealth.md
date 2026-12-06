@@ -24,6 +24,7 @@ Nothing needs administrator rights.
 |---|---|
 | `dg-health` | Runs the checks and prints them. Sizing folders can take a minute |
 | `dg-health -Record` | Also saves a snapshot to `%LOCALAPPDATA%\DeviceGuider\state\health\snapshots` (the newest 26 are kept). `dg-map` and `dg-doctor` read the newest one and never scan |
+| `dg-health -Elevated` | Adds readings that need administrator rights, in **one** Windows prompt (see below). Declining the prompt skips them |
 | `dg-health -Confirmed RecoveryKey` | Records today's date: I checked by hand that this device's BitLocker recovery key is saved, in my account and offline |
 | `dg-health -Confirmed AccountRecovery` | Records today's date: my key accounts have a second factor that isn't on my phone, and offline recovery codes |
 | `dg-health-config` | This device's choices, kept in `device.json` under `health` (see below) |
@@ -67,6 +68,24 @@ Nothing needs administrator rights.
 Each folder is sized for at most 15 seconds. If the time runs out, it is reported as
 "at least" that size.
 
+### Elevated readings (`-Elevated`)
+
+One elevated PowerShell runs, writes its readings to a temporary file, and exits. The file is
+read and deleted. It records types, states and counts only: **never keys, recovery passwords
+or serial numbers.**
+
+| Check | Reads | WARN / FAIL when |
+|---|---|---|
+| BitLocker detail | `Get-BitLockerVolume` for the system drive: status and protector types | WARN: protection on, but no recovery password protector |
+| TPM | `Get-Tpm` | WARN: absent or not ready |
+| Secure Boot | `Confirm-SecureBootUEFI` | WARN: off (INFO if not readable) |
+| Disk reliability (per disk) | `Get-StorageReliabilityCounter`: wear, temperature, uncorrected read errors | WARN: wear at `ssdWearWarnPercent` or temperature at `diskTempWarnC`; FAIL: wear at `ssdWearFailPercent` or any uncorrected read error |
+| Shadow copy writers | `vssadmin list writers` | WARN: any writer not stable or with an error |
+| Restore points | `Get-ComputerRestorePoint` | INFO: none |
+
+These readings inform; they don't change the `Ready to reformat` verdict. Record a run with
+`-Elevated -Record` to keep them in the snapshot.
+
 ## Settings: `dg-health-config`
 
 The settings are per device because they describe this device: which workspaces' repositories
@@ -92,6 +111,8 @@ dg-health-config -Threshold @{ tempWarnGB = 0 }                          # 0 res
 | `freeFailPercent` | 5 | | `startupInfoCount` | 15 |
 | `signatureWarnDays` | 3 | | `batteryInfoPercent` | 80 |
 | `fullScanInfoDays` | 90 | | `batteryWarnPercent` | 60 |
+| `ssdWearWarnPercent` | 80 | | `ssdWearFailPercent` | 95 |
+| `diskTempWarnC` | 70 | | | |
 
 **No repositories are checked until workspaces are chosen.** A device can hold workspaces for
 several organizations, and their owners may not want them read from another context.

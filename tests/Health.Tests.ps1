@@ -328,6 +328,67 @@ Describe 'Device health stability, space, startup and battery (phase 3)' {
     }
 }
 
+Describe 'Device health elevated readings' {
+    BeforeEach {
+        $script:sb = New-DGTestSandbox; Mock-HealthProbes
+        $script:Reading = [pscustomobject]@{
+            bitlocker     = [pscustomobject]@{ volumeStatus = 'FullyEncrypted'; protectionStatus = 'On'; protectors = @('Tpm', 'RecoveryPassword') }
+            tpm           = [pscustomobject]@{ present = $true; ready = $true }
+            secureBoot    = $true
+            disks         = @([pscustomobject]@{ name = 'NVMe disk'; wear = 3; temperature = 38; readErrors = 0 })
+            vss           = [pscustomobject]@{ writers = 12; failing = @() }
+            restorePoints = [pscustomobject]@{ count = 2; newest = '2026-11-30T10:00:00' }
+        }
+    }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'reports a healthy reading as OK and never shows key material' {
+        $c = @(Get-DGElevatedCheck -Reading $Reading)
+        @($c | Where-Object Status -ne 'OK') | Should -BeNullOrEmpty
+        (Get-Check $c 'BitLocker detail').Detail | Should -Be 'FullyEncrypted, protection On; protectors: Tpm, RecoveryPassword'
+        (Get-Check $c 'Disk reliability (NVMe disk)').Detail | Should -Be 'wear 3%, 38 °C'
+        (Get-Check $c 'Restore points').Detail | Should -Be '2; newest 2026-11-30'
+    }
+    It 'warns without a recovery password, with Secure Boot off and with failing writers' {
+        $Reading.bitlocker.protectors = @('Tpm'); $Reading.secureBoot = $false; $Reading.vss.failing = @('System Writer')
+        $c = @(Get-DGElevatedCheck -Reading $Reading)
+        (Get-Check $c 'BitLocker detail').Status | Should -Be 'WARN'
+        (Get-Check $c 'Secure Boot').Status | Should -Be 'WARN'
+        (Get-Check $c 'Shadow copy writers').Detail | Should -Be '1 of 12 not stable: System Writer'
+    }
+    It 'grades SSD wear: <Wear>% is <Status>, and read errors fail' -TestCases @(
+        @{ Wear = 85; Status = 'WARN' }
+        @{ Wear = 97; Status = 'FAIL' }
+    ) {
+        param($Wear, $Status)
+        $Reading.disks[0].wear = $Wear
+        (Get-Check @(Get-DGElevatedCheck -Reading $Reading) 'Disk reliability (NVMe disk)').Status | Should -Be $Status
+        $Reading.disks[0].wear = 1; $Reading.disks[0].readErrors = 4
+        (Get-Check @(Get-DGElevatedCheck -Reading $Reading) 'Disk reliability (NVMe disk)').Status | Should -Be 'FAIL'
+    }
+    It 'tolerates missing parts and a declined prompt' {
+        $c = @(Get-DGElevatedCheck -Reading ([pscustomobject]@{ secureBoot = $null }))
+        (Get-Check $c 'Secure Boot').Status | Should -Be 'INFO'
+        (Get-Check $c 'BitLocker detail').Detail | Should -Be 'not readable'
+        (Get-Check @(Get-DGElevatedCheck -Reading $null) 'Elevated readings').Status | Should -Be 'INFO'
+    }
+    It 'adds the readings to dg-health -Elevated, before the verdict, without changing it' {
+        Mock -ModuleName DeviceGuider.Health Invoke-DGHealthElevatedReading { $script:Reading }
+        Confirm-All
+        $Reading.vss.failing = @('System Writer')
+        $c = @(Invoke-DGHealth -Elevated -PassThru)
+        $c[-1].Check | Should -Be 'Ready to reformat'
+        $c[-1].Status | Should -Be 'OK'
+        (Get-Check $c 'Shadow copy writers').Status | Should -Be 'WARN'
+        Should -Invoke -ModuleName DeviceGuider.Health Invoke-DGHealthElevatedReading -Times 1
+    }
+    It 'does not ask for elevation without -Elevated' {
+        Mock -ModuleName DeviceGuider.Health Invoke-DGHealthElevatedReading { throw 'should not run' }
+        $null = Invoke-DGHealth -PassThru
+        Should -Invoke -ModuleName DeviceGuider.Health Invoke-DGHealthElevatedReading -Times 0
+    }
+}
+
 Describe 'Device health snapshots, dg-map and dg-doctor' {
     BeforeEach { $script:sb = New-DGTestSandbox }
     AfterEach { Remove-DGTestSandbox $script:sb }

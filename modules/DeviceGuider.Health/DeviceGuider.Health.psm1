@@ -37,6 +37,8 @@ $script:DGUpkeepThreshold = @{
     # Phase 3
     ShutdownWarnCount = 2; CrashLoopCount = 5; TempInfoGB = 2; TempWarnGB = 10; StartupInfoCount = 15
     BatteryInfoPercent = 80; BatteryWarnPercent = 60
+    # Elevated readings
+    SsdWearWarnPercent = 80; SsdWearFailPercent = 95; DiskTempWarnC = 70
 }
 $script:DGHealthSnapshotsKept = 26
 # Top-level folders of the system drive that are not personal data.
@@ -596,14 +598,110 @@ function Confirm-DGHealthItem {
     if ($PSCmdlet.ShouldProcess($path, "Record confirmation: $Name")) { Write-DGJson -Path $path -InputObject $all }
 }
 
+#region Elevated readings (one administrator prompt)
+
+# Runs in an elevated pwsh; writes JSON to the path in $args[0]. Readings only: types, states and
+# counts, never keys, recovery passwords or serial numbers.
+$script:DGElevatedScript = @'
+$out = $args[0]
+$r = [ordered]@{ taken = (Get-Date).ToString('o') }
+try {
+    $b = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop
+    $r.bitlocker = [ordered]@{ volumeStatus = [string]$b.VolumeStatus; protectionStatus = [string]$b.ProtectionStatus; protectors = @($b.KeyProtector | ForEach-Object { [string]$_.KeyProtectorType } | Sort-Object -Unique) }
+} catch { $r.bitlocker = $null }
+try { $t = Get-Tpm -ErrorAction Stop; $r.tpm = [ordered]@{ present = [bool]$t.TpmPresent; ready = [bool]$t.TpmReady } } catch { $r.tpm = $null }
+try { $r.secureBoot = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { $r.secureBoot = $null }
+try {
+    $r.disks = @(Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
+        $c = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+        [ordered]@{ name = [string]$_.FriendlyName; wear = $(if ($c) { $c.Wear }); temperature = $(if ($c) { $c.Temperature }); readErrors = $(if ($c) { $c.ReadErrorsUncorrected }) }
+    })
+} catch { $r.disks = @() }
+try {
+    $w = (vssadmin list writers) -join "`n"
+    $blocks = @($w -split '(?m)^Writer name:' | Select-Object -Skip 1)
+    $r.vss = [ordered]@{ writers = $blocks.Count; failing = @($blocks | Where-Object { $_ -notmatch 'State: \[1\] Stable' -or $_ -notmatch 'Last error: No error' } | ForEach-Object { ($_ -split "`n")[0].Trim().Trim("'") }) }
+} catch { $r.vss = $null }
+try {
+    $rp = @(Get-ComputerRestorePoint -ErrorAction Stop)
+    $r.restorePoints = [ordered]@{ count = $rp.Count; newest = $(if ($rp) { ([Management.ManagementDateTimeConverter]::ToDateTime(($rp | Sort-Object CreationTime -Descending | Select-Object -First 1).CreationTime)).ToString('o') }) }
+} catch { $r.restorePoints = $null }
+$r | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $out -Encoding utf8
+'@
+
+function Invoke-DGHealthElevatedReading {
+    <# Runs the elevated readings in one elevated PowerShell (one Windows prompt). Returns them, or $null if declined or failed. #>
+    [CmdletBinding()] param()
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("dg-elevated-$([guid]::NewGuid()).json")
+    $script = "& { $script:DGElevatedScript } '$tmp'"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+    try {
+        $null = Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        if (-not (Test-Path -LiteralPath $tmp)) { return $null }
+        return (Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json)
+    }
+    catch { return $null }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+}
+
+function Get-DGElevatedCheck {
+    <# Checks from the elevated readings (BitLocker detail, TPM, Secure Boot, SSD wear, VSS writers, restore points). #>
+    [CmdletBinding()] param([AllowNull()]$Reading)
+    if (-not $Reading) { New-DGCheck 'Elevated' 'Elevated readings' INFO 'skipped: the administrator prompt was declined or failed' 'dg-health -Elevated, and accept the Windows prompt.'; return }
+    $p = { param($o, $n) if ($o -and $null -ne $o.PSObject.Properties[$n]) { $o.$n } }
+    $t = Get-DGHealthThreshold
+
+    $b = & $p $Reading 'bitlocker'
+    if ($b) {
+        $prot = @(& $p $b 'protectors')
+        $hasRecovery = $prot -contains 'RecoveryPassword'
+        $st = if ((& $p $b 'protectionStatus') -eq 'On' -and $hasRecovery) { 'OK' } elseif ((& $p $b 'protectionStatus') -eq 'On') { 'WARN' } else { 'INFO' }
+        New-DGCheck 'Encryption' 'BitLocker detail' $st "$(& $p $b 'volumeStatus'), protection $((& $p $b 'protectionStatus')); protectors: $(if ($prot) { $prot -join ', ' } else { 'none' })" $(if ($st -eq 'WARN') { 'No recovery password protector: add one (manage-bde -protectors -add C: -RecoveryPassword) and save it.' } else { '' })
+    }
+    else { New-DGCheck 'Encryption' 'BitLocker detail' INFO 'not readable' }
+
+    $tpm = & $p $Reading 'tpm'
+    if ($tpm) { New-DGCheck 'Security' 'TPM' $(if ((& $p $tpm 'present') -and (& $p $tpm 'ready')) { 'OK' } else { 'WARN' }) "present: $(& $p $tpm 'present'), ready: $(& $p $tpm 'ready')" }
+    $sb = & $p $Reading 'secureBoot'
+    New-DGCheck 'Security' 'Secure Boot' $(if ($sb -eq $true) { 'OK' } elseif ($sb -eq $false) { 'WARN' } else { 'INFO' }) $(if ($null -eq $sb) { 'not readable (legacy BIOS or not supported)' } elseif ($sb) { 'on' } else { 'off' }) $(if ($sb -eq $false) { 'Turn on Secure Boot in the UEFI firmware settings.' } else { '' })
+
+    foreach ($d in @(& $p $Reading 'disks')) {
+        $wear = & $p $d 'wear'; $temp = & $p $d 'temperature'; $err = & $p $d 'readErrors'
+        $st = 'OK'; $notes = @()
+        if ($null -ne $wear) { $notes += "wear $wear%"; if ($wear -ge $t.SsdWearFailPercent) { $st = 'FAIL' } elseif ($wear -ge $t.SsdWearWarnPercent) { $st = 'WARN' } }
+        if ($null -ne $temp -and $temp -gt 0) { $notes += "$temp °C"; if ($temp -ge $t.DiskTempWarnC -and $st -eq 'OK') { $st = 'WARN' } }
+        if ($err) { $notes += "$err uncorrected read errors"; $st = 'FAIL' }
+        if (-not $notes) { $notes = @('no reliability counters') ; $st = 'INFO' }
+        New-DGCheck 'Disk' "Disk reliability ($(& $p $d 'name'))" $st ($notes -join ', ') $(if ($st -in 'WARN', 'FAIL') { 'Back up now and plan a replacement; check the maker''s tool.' } else { '' })
+    }
+
+    $v = & $p $Reading 'vss'
+    if ($v) {
+        $failing = @(& $p $v 'failing')
+        if ($failing) { New-DGCheck 'Preservation' 'Shadow copy writers' WARN "$($failing.Count) of $(& $p $v 'writers') not stable: $($failing -join ', ')" 'Restart, then check again; persistent failures break backups and restore points.' }
+        else { New-DGCheck 'Preservation' 'Shadow copy writers' OK "$(& $p $v 'writers') writers stable" }
+    }
+    $rp = & $p $Reading 'restorePoints'
+    if ($rp) {
+        $n = [int](& $p $rp 'count')
+        if ($n -eq 0) { New-DGCheck 'Preservation' 'Restore points' INFO 'none' 'Optional: System Protection > Configure > Turn on system protection for C:.' }
+        else { New-DGCheck 'Preservation' 'Restore points' OK "$n; newest $(([datetime](& $p $rp 'newest')).ToString('yyyy-MM-dd'))" }
+    }
+}
+
+#endregion
+
 function Invoke-DGHealth {
     <#
-        dg-health: device health (preservation, encryption, updates, uptime, disk, security), read-only.
-        -Record saves a snapshot; -Confirmed RecoveryKey|AccountRecovery records a confirmation;
-        -PassThru returns the checks.
+        dg-health: device health (preservation, encryption, updates, uptime, disk, security, stability,
+        space, startup, battery), read-only. -Record saves a snapshot; -Confirmed RecoveryKey|AccountRecovery
+        records a confirmation; -Elevated adds readings that need administrator rights (one Windows prompt:
+        BitLocker detail, TPM, Secure Boot, SSD wear, shadow copy writers, restore points); -PassThru
+        returns the checks.
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([switch]$Record, [ValidateSet('RecoveryKey', 'AccountRecovery')][string]$Confirmed, [switch]$PassThru)
+    param([switch]$Record, [ValidateSet('RecoveryKey', 'AccountRecovery')][string]$Confirmed, [switch]$Elevated, [switch]$PassThru)
     if ($Confirmed) {
         Confirm-DGHealthItem -Name $Confirmed
         if (-not $WhatIfPreference -and -not $env:DG_QUIET) { Write-Host "Recorded: $($script:DGHealthConfirmations[$Confirmed].Name), $((Get-Date).ToString('yyyy-MM-dd'))." -ForegroundColor Green }
@@ -611,6 +709,13 @@ function Invoke-DGHealth {
     }
     if (-not $env:DG_QUIET) { Write-Host 'Checking (sizing folders can take a minute)...' -ForegroundColor Gray }
     $checks = @(Get-DGHealthCheck)
+    if ($Elevated) {
+        if (-not $env:DG_QUIET) { Write-Host 'Elevated readings: accept the Windows prompt...' -ForegroundColor Gray }
+        $extra = @(Get-DGElevatedCheck -Reading (Invoke-DGHealthElevatedReading))
+        # Keep the verdict last.
+        $verdict = @($checks | Where-Object Area -eq 'Verdict')
+        $checks = @($checks | Where-Object Area -ne 'Verdict') + $extra + $verdict
+    }
     if ($Record) { $null = Save-DGHealthSnapshot -Checks $checks }
     if ($PassThru) { return $checks }
     Write-DGCheckReport -Checks $checks -Title "DeviceGuider health - $env:COMPUTERNAME"
