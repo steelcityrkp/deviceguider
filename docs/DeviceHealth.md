@@ -5,8 +5,15 @@ be lost if this device were reformatted today?** It is read-only and records onl
 folder names, sizes and dates, check results. It never records file contents, serial numbers,
 keys or recovery codes.
 
-This is phase 1 (v0.7): preservation and encryption. Later phases add updates, disk, security,
-stability and startup checks (see [Architecture.md](Architecture.md#roadmap)).
+It also reports the device's **upkeep**: updates and restarts, uptime, disk space and health,
+Microsoft Defender and the firewall. Upkeep never changes the reformat verdict.
+
+- Phase 1 (v0.7): preservation and encryption.
+- Phase 2 (v0.10): upkeep.
+- Later: stability, space, startup and battery, and elevated readings in one step (see
+  [Architecture.md](Architecture.md#roadmap)).
+
+Nothing needs administrator rights.
 
 ## Commands
 
@@ -28,7 +35,18 @@ stability and startup checks (see [Architecture.md](Architecture.md#roadmap)).
 | Preservation | Account recovery | Never confirmed, or confirmed more than a year ago |
 | Encryption | Drive encryption | BitLocker is off or suspended (read without administrator rights) |
 | Encryption | Recovery key saved | Never confirmed, or confirmed more than a year ago (not needed while the drive is unencrypted) |
-| Verdict | Ready to reformat | Any warning above, except drive encryption itself |
+| Updates | Last update | The newest installed update is more than 35 days old (Windows Update history; installed hotfixes as a fallback) |
+| Updates | Failed updates | Any update failed in the last 30 days |
+| Updates | Restart pending | Windows waits for a restart and has been up more than 3 days (INFO before that) |
+| Uptime | Since restart | INFO only: more than 14 days since the last restart |
+| Disk | Free space (`<drive>`) | Per fixed volume: WARN under 15% free, FAIL under 5% |
+| Disk | Disk health | FAIL when any physical disk reports other than Healthy (names only, never serial numbers) |
+| Security | Real-time protection | FAIL when Microsoft Defender real-time protection is off |
+| Security | Virus definitions | WARN when more than 3 days old |
+| Security | Full scan | INFO when never run, or more than 90 days ago |
+| Security | Antivirus | INFO instead of the three Defender checks when Defender is passive or unreadable (another antivirus is active) |
+| Security | Firewall | FAIL when any firewall profile is off |
+| Verdict | Ready to reformat | Any preservation or encryption warning above, except drive encryption itself. Upkeep never blocks it |
 
 **The loose-data scan skips:**
 - system folders (`Windows`, `Program Files`, `ProgramData`, `Users` and similar);

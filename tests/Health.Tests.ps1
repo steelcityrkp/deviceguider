@@ -17,6 +17,27 @@ BeforeAll {
         Mock -ModuleName DeviceGuider.Health Get-DGLooseFolderCandidate { @($script:FakeFolders | ForEach-Object Path) }
         Mock -ModuleName DeviceGuider.Health Get-DGFolderSize { $script:FakeFolders | Where-Object Path -eq $Path }
         Mock -ModuleName DeviceGuider.Health Get-DGBitLockerProtection { $script:FakeBitLocker }
+        Mock-UpkeepProbes
+    }
+    # Phase 2 probes, healthy by default; pass a hashtable to change one reading.
+    function Mock-UpkeepProbes([hashtable]$Set = @{}) {
+        $script:Up = @{
+            Update   = [pscustomobject]@{ LastInstalled = (Get-Date).AddDays(-5); FailedLast30Days = 0; Source = 'Windows Update' }
+            Reboot   = $false
+            Boot     = (Get-Date).AddDays(-2)
+            Volumes  = @([pscustomobject]@{ Drive = 'C:'; SizeGB = 500; FreeGB = 200 })
+            Disks    = @([pscustomobject]@{ Name = 'NVMe disk'; Health = 'Healthy' })
+            Defender = [pscustomobject]@{ RealTimeProtection = $true; SignatureAgeDays = 0; FullScanAgeDays = 10; Mode = 'Normal' }
+            Firewall = @('Domain', 'Private', 'Public' | ForEach-Object { [pscustomobject]@{ Name = $_; Enabled = $true } })
+        }
+        foreach ($k in $Set.Keys) { $script:Up[$k] = $Set[$k] }
+        Mock -ModuleName DeviceGuider.Health Get-DGUpdateHistory { $script:Up.Update }
+        Mock -ModuleName DeviceGuider.Health Get-DGPendingReboot { $script:Up.Reboot }
+        Mock -ModuleName DeviceGuider.Health Get-DGLastBoot { $script:Up.Boot }
+        Mock -ModuleName DeviceGuider.Health Get-DGVolumeSpace { $script:Up.Volumes }
+        Mock -ModuleName DeviceGuider.Health Get-DGPhysicalDiskHealth { $script:Up.Disks }
+        Mock -ModuleName DeviceGuider.Health Get-DGDefenderStatus { $script:Up.Defender }
+        Mock -ModuleName DeviceGuider.Health Get-DGFirewallProfile { $script:Up.Firewall }
     }
     function Get-Check([object[]]$Checks, [string]$Name) { $Checks | Where-Object Check -eq $Name }
     function Confirm-All { Confirm-DGHealthItem -Name RecoveryKey; Confirm-DGHealthItem -Name AccountRecovery }
@@ -131,6 +152,92 @@ Describe 'Device health checks' {
         Mock-HealthProbes -BitLocker 'Off'
         Confirm-All
         (Get-Check (Get-DGHealthCheck) 'Ready to reformat').Status | Should -Be 'OK'
+    }
+}
+
+Describe 'Device health upkeep (phase 2)' {
+    BeforeEach { $script:sb = New-DGTestSandbox; Mock-HealthProbes }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'reports a healthy device as OK in every upkeep area' {
+        $c = @(Get-DGUpkeepCheck)
+        ($c | Select-Object -ExpandProperty Area -Unique) | Should -Be @('Updates', 'Uptime', 'Disk', 'Security')
+        @($c | Where-Object Status -ne 'OK') | Should -BeNullOrEmpty
+        (Get-Check $c 'Free space (C:)').Detail | Should -Be '40% free (200 of 500 GB)'
+    }
+    It 'warns about old updates and failed updates' {
+        Mock-UpkeepProbes @{ Update = [pscustomobject]@{ LastInstalled = (Get-Date).AddDays(-50); FailedLast30Days = 2; Source = 'hotfixes' } }
+        $c = @(Get-DGUpkeepCheck)
+        (Get-Check $c 'Last update').Status | Should -Be 'WARN'
+        (Get-Check $c 'Last update').Detail | Should -BeLike '50 day(s) ago*from hotfixes)'
+        (Get-Check $c 'Failed updates').Detail | Should -Be '2 failed in 30 days'
+    }
+    It 'reports no update history as INFO' {
+        Mock-UpkeepProbes @{ Update = [pscustomobject]@{ LastInstalled = $null; FailedLast30Days = 0; Source = 'none' } }
+        (Get-Check @(Get-DGUpkeepCheck) 'Last update').Status | Should -Be 'INFO'
+    }
+    It 'warns about a pending restart only after <Days> days up' -TestCases @(
+        @{ Days = 1; Status = 'INFO' }
+        @{ Days = 5; Status = 'WARN' }
+    ) {
+        param($Days, $Status)
+        Mock-UpkeepProbes @{ Reboot = $true; Boot = (Get-Date).AddDays(-$Days) }
+        (Get-Check @(Get-DGUpkeepCheck) 'Restart pending').Status | Should -Be $Status
+    }
+    It 'notes long uptime' {
+        Mock-UpkeepProbes @{ Boot = (Get-Date).AddDays(-20) }
+        $r = Get-Check @(Get-DGUpkeepCheck) 'Since restart'
+        $r.Status | Should -Be 'INFO'
+        $r.Detail | Should -Be '20 days'
+    }
+    It 'grades free space per volume: <Free> of 100 GB is <Status>' -TestCases @(
+        @{ Free = 50; Status = 'OK' }
+        @{ Free = 10; Status = 'WARN' }
+        @{ Free = 3; Status = 'FAIL' }
+    ) {
+        param($Free, $Status)
+        Mock-UpkeepProbes @{ Volumes = @([pscustomobject]@{ Drive = 'D:'; SizeGB = 100; FreeGB = $Free }) }
+        (Get-Check @(Get-DGUpkeepCheck) 'Free space (D:)').Status | Should -Be $Status
+    }
+    It 'fails on an unhealthy disk and names it' {
+        Mock-UpkeepProbes @{ Disks = @([pscustomobject]@{ Name = 'Old SSD'; Health = 'Warning' }, [pscustomobject]@{ Name = 'NVMe'; Health = 'Healthy' }) }
+        $r = Get-Check @(Get-DGUpkeepCheck) 'Disk health'
+        $r.Status | Should -Be 'FAIL'
+        $r.Detail | Should -Be 'Old SSD: Warning'
+    }
+    It 'grades Defender: real-time off, old definitions, no full scan' {
+        Mock-UpkeepProbes @{ Defender = [pscustomobject]@{ RealTimeProtection = $false; SignatureAgeDays = 6; FullScanAgeDays = $null; Mode = 'Normal' } }
+        $c = @(Get-DGUpkeepCheck)
+        (Get-Check $c 'Real-time protection').Status | Should -Be 'FAIL'
+        (Get-Check $c 'Virus definitions').Status | Should -Be 'WARN'
+        (Get-Check $c 'Full scan').Detail | Should -Be 'never run'
+    }
+    It 'reports INFO when Defender is passive or unreadable' {
+        Mock-UpkeepProbes @{ Defender = [pscustomobject]@{ RealTimeProtection = $false; SignatureAgeDays = 30; FullScanAgeDays = $null; Mode = 'Passive Mode' } }
+        $c = @(Get-DGUpkeepCheck)
+        (Get-Check $c 'Antivirus').Status | Should -Be 'INFO'
+        Get-Check $c 'Real-time protection' | Should -BeNullOrEmpty
+        Mock-UpkeepProbes @{ Defender = $null }
+        (Get-Check @(Get-DGUpkeepCheck) 'Antivirus').Detail | Should -BeLike 'Microsoft Defender not readable*'
+    }
+    It 'fails when a firewall profile is off' {
+        Mock-UpkeepProbes @{ Firewall = @([pscustomobject]@{ Name = 'Domain'; Enabled = $true }, [pscustomobject]@{ Name = 'Public'; Enabled = $false }) }
+        (Get-Check @(Get-DGUpkeepCheck) 'Firewall').Detail | Should -Be 'off for: Public'
+    }
+    It 'never lets upkeep block the reformat verdict' {
+        Mock-UpkeepProbes @{ Volumes = @([pscustomobject]@{ Drive = 'C:'; SizeGB = 100; FreeGB = 1 }); Firewall = @([pscustomobject]@{ Name = 'Public'; Enabled = $false }) }
+        Confirm-All
+        $c = Get-DGHealthCheck
+        (Get-Check $c 'Free space (C:)').Status | Should -Be 'FAIL'
+        (Get-Check $c 'Ready to reformat').Status | Should -Be 'OK'
+    }
+    It 'counts upkeep issues in the dg-map row' {
+        Mock-UpkeepProbes @{ Disks = @([pscustomobject]@{ Name = 'Old SSD'; Health = 'Unhealthy' }) }
+        Confirm-All
+        dg-health -Record -PassThru | Out-Null
+        $row = Test-DGHealthState
+        $row.State | Should -Be 'Warn'
+        $row.Detail | Should -BeLike '*Disk health*'
     }
 }
 

@@ -1,8 +1,11 @@
 #Requires -Version 7.2
 <#
     DeviceGuider.Health
-    Device health, phase 1: would anything be lost if this device were reformatted today, and can its
-    encryption be undone safely?
+    Device health.
+    Phase 1: would anything be lost if this device were reformatted today, and can its encryption be
+    undone safely? (the 'Ready to reformat' verdict)
+    Phase 2: upkeep: updates and restarts, uptime, disk space and health, Defender and the firewall.
+    Upkeep is reported, but never blocks the verdict.
 
     - dg-health                  runs the checks (read-only; can take a minute: it sizes folders)
     - dg-health -Record          also saves a snapshot (check results only) for dg-map and dg-doctor
@@ -26,6 +29,11 @@ $script:DGHealthConfirmations = [ordered]@{
     AccountRecovery = @{ Name = 'Account recovery'; Remedy = 'Give each key account a second factor that is not on your phone, and store its recovery codes offline; then: dg-health -Confirmed AccountRecovery' }
 }
 $script:DGHealthMaxAgeDays = 365
+# Phase 2 thresholds (upkeep).
+$script:DGUpkeepThreshold = @{
+    UpdateWarnDays = 35; RebootPendingWarnDays = 3; UptimeInfoDays = 14
+    FreeWarnPercent = 15; FreeFailPercent = 5; SignatureWarnDays = 3; FullScanInfoDays = 90
+}
 $script:DGHealthSnapshotsKept = 26
 # Top-level folders of the system drive that are not personal data.
 $script:DGSystemFolders = 'Windows', 'Windows.old', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users', 'Documents and Settings',
@@ -181,6 +189,88 @@ function Get-DGHealthConfirmation {
     return $r
 }
 
+# Phase 2 probes: updates, uptime, disk, security. Each returns plain readings (no serial numbers) or
+# $null when the reading is unavailable, so the checks can report INFO instead of failing.
+
+function Get-DGUpdateHistory {
+    <# Newest installed update and failed updates in the last 30 days (Windows Update history; hotfixes as fallback). #>
+    [CmdletBinding()] param()
+    $last = $null; $failed = 0; $source = 'none'
+    try {
+        $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+        $n = $searcher.GetTotalHistoryCount()
+        if ($n -gt 0) {
+            $since = (Get-Date).AddDays(-30)
+            foreach ($e in $searcher.QueryHistory(0, [math]::Min($n, 200))) {
+                if ($e.Operation -ne 1) { continue }   # 1 = installation
+                $date = ([datetime]$e.Date).ToLocalTime()
+                if ($e.ResultCode -in 2, 3) { if (-not $last -or $date -gt $last) { $last = $date } }   # succeeded (with errors)
+                elseif ($e.ResultCode -in 4, 5 -and $date -ge $since) { $failed++ }   # failed, aborted
+            }
+            $source = 'Windows Update'
+        }
+    }
+    catch { }
+    if (-not $last) {
+        $hf = @(Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1)
+        if ($hf) { $last = [datetime]$hf[0].InstalledOn; $source = 'hotfixes' }
+    }
+    [pscustomobject]@{ LastInstalled = $last; FailedLast30Days = $failed; Source = $source }
+}
+
+function Get-DGPendingReboot {
+    <# $true when Windows is waiting for a restart to finish updates or servicing. #>
+    [CmdletBinding()] param()
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+    foreach ($k in $keys) { if (Test-Path -LiteralPath $k) { return $true } }
+    return $false
+}
+
+function Get-DGLastBoot {
+    <# When Windows last started. #>
+    [CmdletBinding()] param()
+    try { (Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime } catch { $null }
+}
+
+function Get-DGVolumeSpace {
+    <# Fixed volumes with a drive letter: letter, size and free space in GB. #>
+    [CmdletBinding()] param()
+    try {
+        Get-Volume -ErrorAction Stop | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter -and $_.Size -gt 0 } | Sort-Object DriveLetter | ForEach-Object {
+            [pscustomobject]@{ Drive = "$($_.DriveLetter):"; SizeGB = [math]::Round($_.Size / 1GB, 1); FreeGB = [math]::Round($_.SizeRemaining / 1GB, 1) }
+        }
+    }
+    catch { }
+}
+
+function Get-DGPhysicalDiskHealth {
+    <# Physical disks: name and health (Healthy, Warning, Unhealthy). Never the serial number. #>
+    [CmdletBinding()] param()
+    try { Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ Name = [string]$_.FriendlyName; Health = [string]$_.HealthStatus } } } catch { }
+}
+
+function Get-DGDefenderStatus {
+    <# Microsoft Defender readings, or $null when Defender is unavailable (for example another antivirus is active). #>
+    [CmdletBinding()] param()
+    try {
+        $m = Get-MpComputerStatus -ErrorAction Stop
+        [pscustomobject]@{
+            RealTimeProtection = [bool]$m.RealTimeProtectionEnabled
+            SignatureAgeDays   = [int]$m.AntivirusSignatureAge
+            FullScanAgeDays    = $(if ($m.FullScanAge -ge 0 -and $m.FullScanAge -lt 65535) { [int]$m.FullScanAge } else { $null })
+            Mode               = [string]$m.AMRunningMode
+        }
+    }
+    catch { $null }
+}
+
+function Get-DGFirewallProfile {
+    <# Windows Firewall profiles: name and whether each is on. #>
+    [CmdletBinding()] param()
+    try { Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ Name = [string]$_.Name; Enabled = [bool]$_.Enabled } } } catch { }
+}
+
 #endregion
 
 #region Checks
@@ -190,8 +280,73 @@ function Test-DGHealthWithin([string]$Path, [string[]]$Roots) {
     return $false
 }
 
+function Get-DGUpkeepCheck {
+    <# Phase 2 checks (Areas Updates, Uptime, Disk, Security). Read-only, no administrator rights. #>
+    [CmdletBinding()] param()
+    $now = Get-Date
+    $t = $script:DGUpkeepThreshold
+
+    # Updates
+    $u = Get-DGUpdateHistory
+    if (-not $u -or -not $u.LastInstalled) { New-DGCheck 'Updates' 'Last update' INFO 'no update history readable' 'Settings > Windows Update' }
+    else {
+        $days = [int]($now - $u.LastInstalled).TotalDays
+        $st = if ($days -gt $t.UpdateWarnDays) { 'WARN' } else { 'OK' }
+        New-DGCheck 'Updates' 'Last update' $st "$days day(s) ago ($($u.LastInstalled.ToString('yyyy-MM-dd')), from $($u.Source))" $(if ($st -eq 'WARN') { 'Settings > Windows Update > Check for updates.' } else { '' })
+    }
+    if ($u -and $u.FailedLast30Days -gt 0) { New-DGCheck 'Updates' 'Failed updates' WARN "$($u.FailedLast30Days) failed in 30 days" 'Settings > Windows Update > Update history; retry, or run the Windows Update troubleshooter.' }
+    $boot = Get-DGLastBoot
+    $uptime = if ($boot) { [int]($now - $boot).TotalDays } else { $null }
+    if (Get-DGPendingReboot) {
+        $st = if ($null -ne $uptime -and $uptime -gt $t.RebootPendingWarnDays) { 'WARN' } else { 'INFO' }
+        New-DGCheck 'Updates' 'Restart pending' $st "Windows is waiting for a restart$(if ($null -ne $uptime) { " (up $uptime day(s))" })" 'Restart to finish installing updates.'
+    }
+    else { New-DGCheck 'Updates' 'Restart pending' OK 'no restart pending' }
+
+    # Uptime
+    if ($null -eq $uptime) { New-DGCheck 'Uptime' 'Since restart' INFO 'last boot time not readable' }
+    elseif ($uptime -gt $t.UptimeInfoDays) { New-DGCheck 'Uptime' 'Since restart' INFO "$uptime days" 'A restart now and then clears memory leaks and finishes updates.' }
+    else { New-DGCheck 'Uptime' 'Since restart' OK "$uptime day(s)" }
+
+    # Disk
+    $vols = @(Get-DGVolumeSpace)
+    if (-not $vols) { New-DGCheck 'Disk' 'Free space' INFO 'volumes not readable' }
+    foreach ($v in $vols) {
+        $pct = [math]::Round(100 * $v.FreeGB / $v.SizeGB)
+        $st = if ($pct -lt $t.FreeFailPercent) { 'FAIL' } elseif ($pct -lt $t.FreeWarnPercent) { 'WARN' } else { 'OK' }
+        New-DGCheck 'Disk' "Free space ($($v.Drive))" $st "$pct% free ($($v.FreeGB) of $($v.SizeGB) GB)" $(if ($st -ne 'OK') { 'Settings > System > Storage > Cleanup recommendations; empty the Recycle Bin and Temp.' } else { '' })
+    }
+    $disks = @(Get-DGPhysicalDiskHealth)
+    if ($disks) {
+        $bad = @($disks | Where-Object { $_.Health -ne 'Healthy' })
+        if ($bad) { New-DGCheck 'Disk' 'Disk health' FAIL "$(($bad | ForEach-Object { "$($_.Name): $($_.Health)" }) -join '; ')" 'Back up now, then check the disk with its maker''s tool; plan a replacement.' }
+        else { New-DGCheck 'Disk' 'Disk health' OK "$($disks.Count) disk(s) healthy" }
+    }
+    else { New-DGCheck 'Disk' 'Disk health' INFO 'disk health not readable' }
+
+    # Security
+    $d = Get-DGDefenderStatus
+    if (-not $d) { New-DGCheck 'Security' 'Antivirus' INFO 'Microsoft Defender not readable (another antivirus may be active)' 'Windows Security > Virus & threat protection' }
+    elseif ($d.Mode -and $d.Mode -notin 'Normal', 'EDR Block Mode') { New-DGCheck 'Security' 'Antivirus' INFO "Microsoft Defender is in $($d.Mode) mode (another antivirus may be active)" }
+    else {
+        if (-not $d.RealTimeProtection) { New-DGCheck 'Security' 'Real-time protection' FAIL 'off' 'Windows Security > Virus & threat protection > Manage settings > Real-time protection.' }
+        else { New-DGCheck 'Security' 'Real-time protection' OK 'on' }
+        if ($d.SignatureAgeDays -gt $t.SignatureWarnDays) { New-DGCheck 'Security' 'Virus definitions' WARN "$($d.SignatureAgeDays) days old" 'Windows Security > Virus & threat protection > Protection updates.' }
+        else { New-DGCheck 'Security' 'Virus definitions' OK "$($d.SignatureAgeDays) day(s) old" }
+        if ($null -eq $d.FullScanAgeDays -or $d.FullScanAgeDays -gt $t.FullScanInfoDays) { New-DGCheck 'Security' 'Full scan' INFO $(if ($null -eq $d.FullScanAgeDays) { 'never run' } else { "$($d.FullScanAgeDays) days ago" }) 'Windows Security > Virus & threat protection > Scan options > Full scan.' }
+        else { New-DGCheck 'Security' 'Full scan' OK "$($d.FullScanAgeDays) day(s) ago" }
+    }
+    $fw = @(Get-DGFirewallProfile)
+    if (-not $fw) { New-DGCheck 'Security' 'Firewall' INFO 'firewall profiles not readable' }
+    else {
+        $off = @($fw | Where-Object { -not $_.Enabled })
+        if ($off) { New-DGCheck 'Security' 'Firewall' FAIL "off for: $(($off | ForEach-Object Name) -join ', ')" 'Windows Security > Firewall & network protection: turn each profile on.' }
+        else { New-DGCheck 'Security' 'Firewall' OK "on for: $(($fw | ForEach-Object Name) -join ', ')" }
+    }
+}
+
 function Get-DGHealthCheck {
-    <# All phase 1 checks as check objects (Area Preservation, Encryption, Verdict). Read-only. #>
+    <# All checks as check objects (Areas Preservation, Encryption, Updates, Uptime, Disk, Security, Verdict). Read-only. #>
     [CmdletBinding()] param()
     $s = Get-DGHealthSetting
     $checks = [System.Collections.Generic.List[object]]::new()
@@ -261,12 +416,15 @@ function Get-DGHealthCheck {
         else { $checks.Add((New-DGCheck $area $c.Name OK "confirmed $($confirmed[$k].ToString('yyyy-MM-dd'))")) }
     }
 
+    # Phase 2: updates, uptime, disk, security. These report the device's upkeep; they do not block a reformat.
+    foreach ($c in (Get-DGUpkeepCheck)) { $checks.Add($c) }
+
     # Group by area for the report (stable: checks keep their order within an area).
-    $order = @{ Preservation = 0; Encryption = 1 }
+    $order = @{ Preservation = 0; Encryption = 1; Updates = 2; Uptime = 3; Disk = 4; Security = 5 }
     $checks = [System.Collections.Generic.List[object]]@($checks | Sort-Object -Stable { $order[$_.Area] })
 
-    # Verdict
-    $blocking = @($checks | Where-Object { $_.Status -in 'WARN', 'FAIL' -and $_.Check -notlike 'Drive encryption*' })
+    # Verdict: only what a reformat could lose (preservation and recovery), not upkeep.
+    $blocking = @($checks | Where-Object { $_.Status -in 'WARN', 'FAIL' -and $_.Area -in 'Preservation', 'Encryption' -and $_.Check -notlike 'Drive encryption*' })
     if ($blocking) { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' WARN "no: $(($blocking | ForEach-Object Check) -join ', ')" 'Fix the warnings above first.')) }
     else { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' OK 'yes: nothing found that a reformat would lose')) }
     return $checks
@@ -311,7 +469,7 @@ function Confirm-DGHealthItem {
 
 function Invoke-DGHealth {
     <#
-        dg-health: phase 1 device health (preservation and encryption), read-only.
+        dg-health: device health (preservation, encryption, updates, uptime, disk, security), read-only.
         -Record saves a snapshot; -Confirmed RecoveryKey|AccountRecovery records a confirmation;
         -PassThru returns the checks.
     #>
