@@ -315,6 +315,41 @@ function Get-DGNpmOutdated {
     return , @(if ($j) { $j.PSObject.Properties.Name })
 }
 
+function Get-DGPSModuleOutdated {
+    <# Of these PowerShell modules, the ones with a newer stable version in the gallery than any installed; $null if no gallery command. #>
+    [CmdletBinding()] param([string[]]$Name)
+    $psrg = [bool](Get-Command Find-PSResource -ErrorAction SilentlyContinue)
+    if (-not $psrg -and -not (Get-Command Find-Module -ErrorAction SilentlyContinue)) { return $null }
+    $out = foreach ($n in @($Name | Where-Object { $_ })) {
+        $have = @(Get-Module -ListAvailable -Name $n -ErrorAction SilentlyContinue | Sort-Object Version -Descending)[0]
+        if (-not $have) { continue }
+        $latest = $null
+        try { $latest = if ($psrg) { (Find-PSResource -Name $n -ErrorAction Stop | Select-Object -First 1).Version } else { (Find-Module -Name $n -ErrorAction Stop).Version } } catch { continue }
+        if ($latest -and [version]("$latest" -replace '[-+].*$', '') -gt $have.Version) { $n }
+    }
+    return , @($out)
+}
+
+function Get-DGDotnetToolOutdated {
+    <# .NET global tools (lowercase ids) with a newer stable version on nuget.org; $null if dotnet is missing. #>
+    [CmdletBinding()] param()
+    $t = Invoke-DGDeviceTool -Name 'dotnet' -Arguments @('tool', 'list', '-g')
+    if (-not $t.Found) { return $null }
+    $out = foreach ($line in (($t.Output -split "`r?`n") | Select-Object -Skip 2)) {
+        $parts = @($line -split '\s+' | Where-Object { $_ })
+        if ($parts.Count -lt 2) { continue }
+        $id = $parts[0].ToLowerInvariant(); $have = $null
+        if (-not [version]::TryParse(($parts[1] -replace '[-+].*$', ''), [ref]$have)) { continue }
+        try {
+            $versions = @((Invoke-RestMethod -Uri "https://api.nuget.org/v3-flatcontainer/$id/index.json" -TimeoutSec 15 -ErrorAction Stop).versions | Where-Object { $_ -notmatch '-' })
+            $latest = @($versions | ForEach-Object { $v = $null; if ([version]::TryParse($_, [ref]$v)) { $v } } | Sort-Object -Descending)[0]
+            if ($latest -and $latest -gt $have) { $id }
+        }
+        catch { }
+    }
+    return , @($out)
+}
+
 function Test-DGElevated {
     [CmdletBinding()] param()
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -441,6 +476,12 @@ function Update-DGDeviceItem {
             return ($t.ExitCode -eq 0)
         }
         'npm' { return ((Invoke-DGDeviceTool -Name 'npm' -Arguments @('install', '-g', "$($i.Id)@latest")).ExitCode -eq 0) }
+        'psmodule' {
+            if (Get-Command Update-PSResource -ErrorAction SilentlyContinue) { Update-PSResource -Name $i.Id -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop }
+            else { Update-Module -Name $i.Id -Scope CurrentUser -Force -ErrorAction Stop }
+            return $true
+        }
+        'dotnettool' { return ((Invoke-DGDeviceTool -Name 'dotnet' -Arguments @('tool', 'update', '-g', $i.Id)).ExitCode -eq 0) }
         default { return $false }
     }
 }
@@ -463,8 +504,8 @@ function Invoke-DGDeviceProvision {
         dg-device: installs what this device's manifest wants and it lacks, in manifest order; never
         removes anything. -WhatIf only shows the plan. Settings that need administrator rights are
         applied together in one elevated step. Re-running on a complete device changes nothing.
-        -Upgrade also upgrades manifest items that have a newer version (winget and npm items that
-        DeviceGuider installs; never other software, never check-only items).
+        -Upgrade also upgrades manifest items that have a newer version (winget, npm, PowerShell module
+        and .NET tool items that DeviceGuider installs; never other software, never check-only items).
         -Export <file> writes this device's winget items as a WinGet Configuration file instead.
     #>
     [CmdletBinding(SupportsShouldProcess)] param([switch]$Upgrade, [string]$Export, [switch]$PassThru)
@@ -501,8 +542,16 @@ function Invoke-DGDeviceProvision {
         $outdated = @{}
         for ($n = 0; $n -lt $plan.Count; $n++) {
             $p = $plan[$n]; $r = $results[$n]
-            if ($r.Result -ne 'OK' -or -not $p.Install -or $p.Kind -notin 'winget', 'npm') { continue }
-            if (-not $outdated.ContainsKey($p.Kind)) { $outdated[$p.Kind] = if ($p.Kind -eq 'winget') { Get-DGWingetUpgradable } else { Get-DGNpmOutdated } }
+            if ($r.Result -ne 'OK' -or -not $p.Install -or $p.Kind -notin 'winget', 'npm', 'psmodule', 'dotnettool') { continue }
+            if (-not $outdated.ContainsKey($p.Kind)) {
+                $outdated[$p.Kind] = switch ($p.Kind) {
+                    'winget' { Get-DGWingetUpgradable }
+                    'npm' { Get-DGNpmOutdated }
+                    # A scriptblock, not 'ForEach-Object Id': under -WhatIf the member form reports each property read.
+                    'psmodule' { Get-DGPSModuleOutdated -Name @($plan | Where-Object { $_.Kind -eq 'psmodule' -and $_.Install } | ForEach-Object { $_.Id }) }
+                    'dotnettool' { Get-DGDotnetToolOutdated }
+                }
+            }
             $have = $outdated[$p.Kind]
             if ($null -eq $have -or -not @($have | Where-Object { $_ -eq $p.Id }).Count) { continue }
             if ($PSCmdlet.ShouldProcess("$($p.Kind) $($p.Name)", 'Upgrade')) {

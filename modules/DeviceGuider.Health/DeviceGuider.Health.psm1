@@ -386,8 +386,8 @@ function Get-DGUpkeepCheck {
     if (-not $fw) { New-DGCheck 'Security' 'Firewall' INFO 'firewall profiles not readable' }
     else {
         $off = @($fw | Where-Object { -not $_.Enabled })
-        if ($off) { New-DGCheck 'Security' 'Firewall' FAIL "off for: $(($off | ForEach-Object Name) -join ', ')" 'Windows Security > Firewall & network protection: turn each profile on.' }
-        else { New-DGCheck 'Security' 'Firewall' OK "on for: $(($fw | ForEach-Object Name) -join ', ')" }
+        if ($off) { New-DGCheck 'Security' 'Firewall' FAIL "off for: $(($off | ForEach-Object { $_.Name }) -join ', ')" 'Windows Security > Firewall & network protection: turn each profile on.' }
+        else { New-DGCheck 'Security' 'Firewall' OK "on for: $(($fw | ForEach-Object { $_.Name }) -join ', ')" }
     }
 }
 
@@ -522,7 +522,7 @@ function Get-DGHealthCheck {
 
     # Verdict: only what a reformat could lose (preservation and recovery), not upkeep.
     $blocking = @($checks | Where-Object { $_.Status -in 'WARN', 'FAIL' -and $_.Area -in 'Preservation', 'Encryption' -and $_.Check -notlike 'Drive encryption*' })
-    if ($blocking) { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' WARN "no: $(($blocking | ForEach-Object Check) -join ', ')" 'Fix the warnings above first.')) }
+    if ($blocking) { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' WARN "no: $(($blocking | ForEach-Object { $_.Check }) -join ', ')" 'Fix the warnings above first.')) }
     else { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' OK 'yes: nothing found that a reformat would lose')) }
     return $checks
 }

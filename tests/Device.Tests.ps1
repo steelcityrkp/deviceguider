@@ -56,6 +56,9 @@ BeforeAll {
         $script:FakeUpgradable = @(); $script:Upgraded = [System.Collections.Generic.List[string]]::new()
         Mock -ModuleName DeviceGuider.Device Get-DGWingetUpgradable { , [System.Collections.Generic.HashSet[string]]::new([string[]]$script:FakeUpgradable, [StringComparer]::OrdinalIgnoreCase) }
         Mock -ModuleName DeviceGuider.Device Get-DGNpmOutdated { , @() }
+        $script:FakePSOutdated = @(); $script:FakeDotnetOutdated = @()
+        Mock -ModuleName DeviceGuider.Device Get-DGPSModuleOutdated { , @($script:FakePSOutdated) }
+        Mock -ModuleName DeviceGuider.Device Get-DGDotnetToolOutdated { , @($script:FakeDotnetOutdated) }
         Mock -ModuleName DeviceGuider.Device Update-DGDeviceItem { $script:Upgraded.Add($Item.Id); $true }
     }
 }
@@ -242,6 +245,25 @@ Describe 'dg-device -Upgrade and -Export' {
         $Upgraded.Count | Should -Be 0
         $null = Invoke-DGDeviceProvision -PassThru
         Should -Invoke -ModuleName DeviceGuider.Device Get-DGWingetUpgradable -Times 1 -Exactly
+    }
+    It 'upgrades PowerShell modules and .NET tools that have a newer version' {
+        $m = Get-StandardManifest
+        $m.roles.dev.items += @{ kind = 'dotnettool'; id = 'dotnet-ef' }
+        Set-Manifest $m
+        Mock-DeviceProbes
+        Mock -ModuleName DeviceGuider.Device Get-DGDotnetTool { , @('dotnet-ef') }
+        $script:FakePSOutdated = @('Pester'); $script:FakeDotnetOutdated = @('dotnet-ef')
+        $r = Invoke-DGDeviceProvision -Upgrade -PassThru
+        ($r | Where-Object Name -eq 'Pester').Result | Should -Be 'Upgraded'
+        ($r | Where-Object Name -eq 'dotnet-ef').Result | Should -Be 'Upgraded'
+        @($Upgraded) | Should -Be @('Pester', 'dotnet-ef')
+        Should -Invoke -ModuleName DeviceGuider.Device Get-DGPSModuleOutdated -Times 1 -Exactly -ParameterFilter { @($Name) -contains 'Pester' }
+    }
+    It 'asks the gallery and nuget.org only under -Upgrade' {
+        Mock-DeviceProbes
+        $null = Invoke-DGDeviceProvision -PassThru
+        Should -Invoke -ModuleName DeviceGuider.Device Get-DGPSModuleOutdated -Times 0
+        Should -Invoke -ModuleName DeviceGuider.Device Get-DGDotnetToolOutdated -Times 0
     }
     It 'never upgrades a check-only item' {
         $m = Get-StandardManifest

@@ -112,10 +112,17 @@ dg-device -Upgrade -WhatIf   # which manifest items have a newer version
 dg-device -Upgrade           # install what is missing, then upgrade those
 ```
 
-- `-Upgrade` covers `winget` items (`winget upgrade`) and `npm` items (`npm outdated -g`).
-  Only items the manifest installs are upgraded; check-only items (`"install": false`) and
+- `-Upgrade` covers:
+  - `winget` items (`winget upgrade`);
+  - `npm` items (`npm outdated -g`);
+  - `psmodule` items: the newest installed version against the PowerShell Gallery
+    (`Find-PSResource`, or `Find-Module`), upgraded with `Update-PSResource` (or `Update-Module`)
+    for the current user;
+  - `dotnettool` items: the installed version against nuget.org's stable versions, upgraded with
+    `dotnet tool update -g`.
+- Only items the manifest installs are upgraded. Check-only items (`"install": false`) and
   software outside the manifest are never touched.
-- PowerShell modules and .NET tools are not upgraded yet.
+- The gallery and nuget.org are asked only under `-Upgrade`.
 
 ## Exporting a WinGet Configuration file (`-Export`)
 
