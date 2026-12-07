@@ -269,6 +269,13 @@ function Get-DGShortcutAppUserModelId {
     [DeviceGuider.ShellLinkId]::Get($Path)
 }
 
+function Test-DGEdgeShortcutForProfile {
+    <# Whether shortcut arguments open the given profile folder: --profile-directory=<folder>, quoted or not, first. #>
+    [CmdletBinding()] param([AllowEmptyString()][string]$Arguments, [Parameter(Mandatory)][string]$ProfileDirectory)
+    $d = [regex]::Escape($ProfileDirectory)
+    return [bool]($Arguments -match "^\s*--profile-directory=(`"$d`"|$d)(\s|$)")
+}
+
 function Set-DGEdgeShortcut {
     <#
         Start menu shortcut '<profile name> - Edge' (Edge's own naming) that opens the workspace's
@@ -287,7 +294,9 @@ function Set-DGEdgeShortcut {
     try {
         if (Test-Path -LiteralPath $lnk) {
             $old = $shell.CreateShortcut($lnk)
-            if ($old.Arguments -notlike "--profile-directory=`"$($w.ProfileDirectory)`"*") { Write-Warning "Left alone: $lnk exists and was not written by DeviceGuider for this profile."; return $null }
+            # Ours, or Edge's rewrite of ours: Edge updates profile shortcuts in its own form (profile
+            # folder unquoted, plus --source-shortcut-location). Either opens this profile.
+            if (-not (Test-DGEdgeShortcutForProfile -Arguments $old.Arguments -ProfileDirectory $w.ProfileDirectory)) { Write-Warning "Left alone: $lnk exists and does not open this profile."; return $null }
         }
         if ($PSCmdlet.ShouldProcess($lnk, 'Write Start menu shortcut')) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null

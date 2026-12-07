@@ -103,6 +103,27 @@ Describe 'Edge profiles per workspace' {
         $warn | Should -BeLike '*Left alone*'
         (New-Object -ComObject WScript.Shell).CreateShortcut($path).Arguments | Should -Be '--mine'
     }
+    It 'keeps managing a shortcut Edge rewrote in its own form' {
+        New-Item -ItemType Directory $shortcuts | Out-Null
+        $path = Join-Path $shortcuts 'Acme Corp - Edge.lnk'
+        $s = (New-Object -ComObject WScript.Shell).CreateShortcut($path); $s.TargetPath = $sb.Mock
+        $s.Arguments = '--profile-directory=DG-acme --source-shortcut-location=start-menu file:///old.html'; $s.Save()
+        (Invoke-DGEdgeProvision -WarningVariable warn -WarningAction SilentlyContinue).Shortcut | Should -Be $path
+        $warn | Should -BeNullOrEmpty
+        (New-Object -ComObject WScript.Shell).CreateShortcut($path).Arguments | Should -BeLike '--profile-directory="DG-acme" "file:///*start-acme.html"'
+    }
+    It 'tells a shortcut for this profile from one for another' -TestCases @(
+        @{ A = '--profile-directory="DG-acme" "file:///x"'; R = $true }
+        @{ A = '--profile-directory=DG-acme --source-shortcut-location=start-menu'; R = $true }
+        @{ A = '--profile-directory=DG-acme'; R = $true }
+        @{ A = '--profile-directory=DG-acme2'; R = $false }
+        @{ A = '--profile-directory="DG-acme2"'; R = $false }
+        @{ A = '--mine'; R = $false }
+        @{ A = ''; R = $false }
+    ) {
+        param($A, $R)
+        Test-DGEdgeShortcutForProfile -Arguments $A -ProfileDirectory 'DG-acme' | Should -Be $R
+    }
     It 'never changes an existing profile' {
         New-Item -ItemType Directory (Join-Path $sb.EdgeData 'DG-acme') | Out-Null
         '{"profile":{"name":"Mine"},"other":1}' | Set-Content (Join-Path $sb.EdgeData 'DG-acme\Preferences') -NoNewline
