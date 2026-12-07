@@ -6,14 +6,17 @@
     undone safely? (the 'Ready to reformat' verdict)
     Phase 2: upkeep: updates and restarts, uptime, disk space and health, Defender and the firewall.
     Phase 3: stability (unexpected shutdowns, app crashes), Temp size, startup programs, battery.
+    v0.16: Windows version support (a lifecycle table, extendable in devices.json 'windowsLifecycle'),
+    Smart App Control (informational), and a recurring 'offline backup' confirmation.
     Upkeep (phases 2 and 3) is reported, but never blocks the verdict.
 
     - dg-health                  runs the checks (read-only; can take a minute: it sizes folders)
     - dg-health -Record          also saves a snapshot (check results only) for dg-map and dg-doctor
-    - dg-health -Confirmed <name> records that I confirmed something by hand (RecoveryKey, AccountRecovery);
-                                 a date, never the secret itself
+    - dg-health -Confirmed <name> records that I confirmed something by hand (RecoveryKey, AccountRecovery,
+                                 OfflineBackup); a date, never the secret itself
     - dg-health-config           this device's choices, kept in device.json 'health':
-                                 which workspaces' repositories to check, and loose-data settings
+                                 which workspaces' repositories to check, loose-data settings, thresholds,
+                                 and the expected Smart App Control state
 
     Privacy: folder names, sizes and dates only; never file contents, serial numbers or keys.
     Repositories are checked only in the workspaces chosen with dg-health-config (none by default):
@@ -28,6 +31,8 @@ Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Device\DeviceGuider.Devi
 $script:DGHealthConfirmations = [ordered]@{
     RecoveryKey     = @{ Name = 'Recovery key saved'; Remedy = 'Check the key is in your Microsoft account (aka.ms/myrecoverykey) and saved offline; then: dg-health -Confirmed RecoveryKey' }
     AccountRecovery = @{ Name = 'Account recovery'; Remedy = 'Give each key account a second factor that is not on your phone, and store its recovery codes offline; then: dg-health -Confirmed AccountRecovery' }
+    # Recurring: goes stale after the OfflineBackupWarnDays threshold; never blocks the verdict.
+    OfflineBackup   = @{ Name = 'Offline backup made'; Remedy = 'Copy your important files to a drive you then disconnect, and check one file opens; then: dg-health -Confirmed OfflineBackup'; WarnDays = 'OfflineBackupWarnDays'; Verdict = $false }
 }
 $script:DGHealthMaxAgeDays = 365
 # Phase 2 thresholds (upkeep).
@@ -39,7 +44,23 @@ $script:DGUpkeepThreshold = @{
     BatteryInfoPercent = 80; BatteryWarnPercent = 60
     # Elevated readings
     SsdWearWarnPercent = 80; SsdWearFailPercent = 95; DiskTempWarnC = 70
+    # v0.16
+    WindowsSupportWarnDays = 90; OfflineBackupWarnDays = 35
 }
+# When each Windows version stops getting updates (Microsoft lifecycle pages). homePro: Home and Pro
+# editions; enterprise: Enterprise and Education. 'estimated' marks dates not yet on a lifecycle page.
+# Configuration can add or correct rows: devices.json 'windowsLifecycle' (same fields).
+$script:DGWindowsLifecycle = @(
+    @{ product = 'Windows 10'; version = '22H2'; homePro = '2025-10-14'; enterprise = '2025-10-14' }
+    @{ product = 'Windows 11'; version = '21H2'; homePro = '2023-10-10'; enterprise = '2024-10-08' }
+    @{ product = 'Windows 11'; version = '22H2'; homePro = '2024-10-08'; enterprise = '2025-10-14' }
+    @{ product = 'Windows 11'; version = '23H2'; homePro = '2025-11-11'; enterprise = '2026-11-10' }
+    @{ product = 'Windows 11'; version = '24H2'; homePro = '2026-10-13'; enterprise = '2027-10-12' }
+    @{ product = 'Windows 11'; version = '25H2'; homePro = '2027-10-12'; enterprise = '2028-10-10' }
+    @{ product = 'Windows 11'; version = '26H1'; homePro = '2028-03-14' }
+    @{ product = 'Windows 11'; version = '26H2'; homePro = '2028-10-10'; enterprise = '2029-10-09'; estimated = $true }
+)
+$script:DGSmartAppControlStates = 'On', 'Off', 'Evaluation'
 $script:DGHealthSnapshotsKept = 26
 # Top-level folders of the system drive that are not personal data.
 $script:DGSystemFolders = 'Windows', 'Windows.old', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users', 'Documents and Settings',
@@ -61,11 +82,13 @@ function Get-DGHealthSetting {
         LooseMinimumMB = [int](& $get 'looseMinimumMB' 100)
         LooseDays      = [int](& $get 'looseDays' 90)
         Thresholds     = [ordered]@{}
+        SmartAppControl = [string](& $get 'smartAppControl' '')
     }
     if ($h) {
         foreach ($k in @($h.PSObject.Properties | ForEach-Object { $_.Name })) {
-            if ($k -notin 'repoWorkspaces', 'looseIgnore', 'looseMinimumMB', 'looseDays', 'thresholds') { throw "Device profile 'health': unknown field '$k'." }
+            if ($k -notin 'repoWorkspaces', 'looseIgnore', 'looseMinimumMB', 'looseDays', 'thresholds', 'smartAppControl') { throw "Device profile 'health': unknown field '$k'." }
         }
+        if ($s.SmartAppControl -and $s.SmartAppControl -notin $script:DGSmartAppControlStates) { throw "Device profile 'health': smartAppControl must be one of $($script:DGSmartAppControlStates -join ', ')." }
         $th = & $get 'thresholds' $null
         foreach ($p in @(if ($th) { $th.PSObject.Properties })) {
             $key = $script:DGUpkeepThreshold.Keys | Where-Object { $_ -eq $p.Name } | Select-Object -First 1   # case-insensitive
@@ -97,13 +120,17 @@ function Set-DGHealthSetting {
         -IgnoreLoose C:\Media     never report these folders as loose data (added to the list)
         -LooseMinimumMB / -LooseDays   what counts as loose data (default: over 100 MB, changed in 90 days)
         -Threshold @{ tempWarnGB = 20 }   change upkeep thresholds (merged; a value of 0 restores the default)
+        -SmartAppControl Off      the Smart App Control state this device should have ('' forgets it)
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([AllowEmptyCollection()][string[]]$RepoWorkspaces, [string[]]$IgnoreLoose, [int]$LooseMinimumMB, [int]$LooseDays, [hashtable]$Threshold)
+    param([AllowEmptyCollection()][string[]]$RepoWorkspaces, [string[]]$IgnoreLoose, [int]$LooseMinimumMB, [int]$LooseDays, [hashtable]$Threshold,
+        [ValidateSet('On', 'Off', 'Evaluation', '')][string]$SmartAppControl)
     $path = Get-DGDevicePath
     $device = Read-DGJson -Path $path -Description 'Device profile'
     $current = Get-DGHealthSetting
     $h = [ordered]@{ repoWorkspaces = $current.RepoWorkspaces; looseIgnore = $current.LooseIgnore; looseMinimumMB = $current.LooseMinimumMB; looseDays = $current.LooseDays }
+    $sac = if ($PSBoundParameters.ContainsKey('SmartAppControl')) { $script:DGSmartAppControlStates | Where-Object { $_ -eq $SmartAppControl } | Select-Object -First 1 } else { $current.SmartAppControl }
+    if ($sac) { $h.smartAppControl = [string]$sac }
     $th = [ordered]@{}
     foreach ($k in $current.Thresholds.Keys) { $th[(ConvertTo-DGThresholdName $k)] = $current.Thresholds[$k] }
     foreach ($k in @(if ($Threshold) { $Threshold.Keys })) {
@@ -225,6 +252,61 @@ function Get-DGHealthConfirmation {
         foreach ($p in $j.PSObject.Properties) { $r[$p.Name] = [datetime]$p.Value }
     }
     return $r
+}
+
+function Get-DGWindowsVersion {
+    <# Product, version (e.g. 25H2), edition id and build, from the registry (no administrator rights), or $null. #>
+    [CmdletBinding()] param()
+    try {
+        $cv = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        $p = { param($n) if ($null -ne $cv.PSObject.Properties[$n]) { [string]$cv.$n } else { '' } }
+        $build = [int](& $p 'CurrentBuild')
+        $version = & $p 'DisplayVersion'; if (-not $version) { $version = & $p 'ReleaseId' }
+        [pscustomobject]@{ Product = $(if ($build -ge 22000) { 'Windows 11' } else { 'Windows 10' }); Version = $version; Edition = (& $p 'EditionID'); Build = $build }
+    }
+    catch { $null }
+}
+
+function Get-DGSmartAppControl {
+    <# Smart App Control: On, Off or Evaluation (registry, then Defender), or $null when not readable. #>
+    [CmdletBinding()] param()
+    try {
+        $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction Stop).VerifiedAndReputablePolicyState
+        switch ([int]$v) { 0 { return 'Off' } 1 { return 'On' } 2 { return 'Evaluation' } }
+    }
+    catch { }
+    try {
+        $m = [string](Get-MpComputerStatus -ErrorAction Stop).SmartAppControlState
+        switch ($m) { 'On' { 'On' } 'Off' { 'Off' } 'Eval' { 'Evaluation' } default { $null } }
+    }
+    catch { $null }
+}
+
+function Get-DGWindowsLifecycle {
+    <# The lifecycle table in effect: the engine's rows, with devices.json 'windowsLifecycle' rows over them (by product and version). #>
+    [CmdletBinding()] param()
+    $rows = [ordered]@{}
+    $key = { param($r) "$($r.product)|$($r.version)".ToLowerInvariant() }
+    foreach ($r in $script:DGWindowsLifecycle) { $rows[(& $key $r)] = [pscustomobject]@{ Product = $r.product; Version = $r.version; HomePro = $(if ($r['homePro']) { [datetime]$r['homePro'] }); Enterprise = $(if ($r['enterprise']) { [datetime]$r['enterprise'] }); Estimated = [bool]$r['estimated'] } }
+    $own = @(); try { $own = @(Get-DGDeviceWindowsLifecycle) } catch { }
+    foreach ($o in $own) {
+        $k = "$($o.Product)|$($o.Version)".ToLowerInvariant()
+        $base = $rows[$k]
+        $rows[$k] = [pscustomobject]@{
+            Product = $o.Product; Version = $o.Version
+            HomePro = $(if ($o.HomePro) { $o.HomePro } elseif ($base) { $base.HomePro })
+            Enterprise = $(if ($o.Enterprise) { $o.Enterprise } elseif ($base) { $base.Enterprise })
+            Estimated = $o.Estimated
+        }
+    }
+    $rows.Values
+}
+
+function Get-DGWindowsEditionClass([string]$Edition) {
+    <# 'homePro', 'enterprise', or $null for editions with their own lifecycle (LTSC, Server, ...). #>
+    if ($Edition -match '^(Core|Professional)') { 'homePro' }
+    elseif ($Edition -match '^(Enterprise|Education|IoTEnterprise)' -and $Edition -notmatch '^(EnterpriseS|IoTEnterpriseS)') { 'enterprise' }
+    else { $null }
 }
 
 # Phase 2 probes: updates, uptime, disk, security. Each returns plain readings (no serial numbers) or
@@ -383,6 +465,24 @@ function Get-DGUpkeepCheck {
     }
     else { New-DGCheck 'Updates' 'Restart pending' OK 'no restart pending' }
 
+    # Windows version support (v0.16)
+    $wv = Get-DGWindowsVersion
+    if (-not $wv -or -not $wv.Version) { New-DGCheck 'Updates' 'Windows version' INFO 'not readable' }
+    else {
+        $name = "$($wv.Product) $($wv.Version) ($($wv.Edition))"
+        $class = Get-DGWindowsEditionClass $wv.Edition
+        $row = Get-DGWindowsLifecycle | Where-Object { $_.Product -eq $wv.Product -and $_.Version -eq $wv.Version } | Select-Object -First 1
+        $end = if ($row -and $class) { $row.$class }
+        if (-not $end) { New-DGCheck 'Updates' 'Windows version' WARN "$name is not in the lifecycle table" 'Look up its end of updates (learn.microsoft.com/lifecycle) and add it to devices.json windowsLifecycle.' }
+        else {
+            $days = [int][math]::Floor(($end - $now.Date).TotalDays)
+            $about = if ($row.Estimated) { 'about ' } else { '' }
+            if ($days -lt 0) { New-DGCheck 'Updates' 'Windows version' FAIL "$name stopped getting updates on $($end.ToString('yyyy-MM-dd'))" 'Settings > Windows Update: install the newest Windows version (a feature update), or replace the device if it cannot run it.' }
+            elseif ($days -le $t.WindowsSupportWarnDays) { New-DGCheck 'Updates' 'Windows version' WARN "$name gets updates until $about$($end.ToString('yyyy-MM-dd')) ($days days)" 'Settings > Windows Update: install the newest Windows version before then.' }
+            else { New-DGCheck 'Updates' 'Windows version' OK "$name gets updates until $about$($end.ToString('yyyy-MM-dd'))" }
+        }
+    }
+
     # Uptime
     if ($null -eq $uptime) { New-DGCheck 'Uptime' 'Since restart' INFO 'last boot time not readable' }
     elseif ($uptime -gt $t.UptimeInfoDays) { New-DGCheck 'Uptime' 'Since restart' INFO "$uptime days" 'A restart now and then clears memory leaks and finishes updates.' }
@@ -423,6 +523,14 @@ function Get-DGUpkeepCheck {
         if ($off) { New-DGCheck 'Security' 'Firewall' FAIL "off for: $(($off | ForEach-Object { $_.Name }) -join ', ')" 'Windows Security > Firewall & network protection: turn each profile on.' }
         else { New-DGCheck 'Security' 'Firewall' OK "on for: $(($fw | ForEach-Object { $_.Name }) -join ', ')" }
     }
+
+    # Smart App Control (v0.16): informational, never a warning; OK when it matches this device's expected state.
+    $sac = Get-DGSmartAppControl
+    $expect = (Get-DGHealthSetting).SmartAppControl
+    if (-not $sac) { New-DGCheck 'Security' 'Smart App Control' INFO 'not readable (Windows 11 22H2 or later)' }
+    elseif (-not $expect) { New-DGCheck 'Security' 'Smart App Control' INFO $sac.ToLowerInvariant() "Record what this device should have: dg-health-config -SmartAppControl $sac" }
+    elseif ($sac -eq $expect) { New-DGCheck 'Security' 'Smart App Control' OK "$($sac.ToLowerInvariant()), as expected for this device" }
+    else { New-DGCheck 'Security' 'Smart App Control' INFO "$($sac.ToLowerInvariant()); this device expects $($expect.ToLowerInvariant())" 'Windows Security > App & browser control > Smart App Control, or change the expectation: dg-health-config -SmartAppControl <state>' }
 }
 
 function Get-DGStabilityCheck {
@@ -541,7 +649,12 @@ function Get-DGHealthCheck {
         if ($k -eq 'RecoveryKey' -and $bl -eq 'Off') { $checks.Add((New-DGCheck $area $c.Name INFO 'not needed while the drive is not encrypted')); continue }
         if (-not $confirmed.ContainsKey($k)) { $checks.Add((New-DGCheck $area $c.Name WARN 'never confirmed' $c.Remedy)); continue }
         $age = [int]((Get-Date) - $confirmed[$k]).TotalDays
-        if ($age -gt $script:DGHealthMaxAgeDays) { $checks.Add((New-DGCheck $area $c.Name WARN "confirmed $($confirmed[$k].ToString('yyyy-MM-dd')), over a year ago" $c.Remedy)) }
+        if ($c.ContainsKey('WarnDays')) {
+            $limit = (Get-DGHealthThreshold)[$c.WarnDays]; $age = ((Get-Date).Date - $confirmed[$k].Date).Days
+            if ($age -gt $limit) { $checks.Add((New-DGCheck $area $c.Name WARN "confirmed $($confirmed[$k].ToString('yyyy-MM-dd')), $age days ago (over $limit)" $c.Remedy)) }
+            else { $checks.Add((New-DGCheck $area $c.Name OK "confirmed $($confirmed[$k].ToString('yyyy-MM-dd')), $age day(s) ago")) }
+        }
+        elseif ($age -gt $script:DGHealthMaxAgeDays) { $checks.Add((New-DGCheck $area $c.Name WARN "confirmed $($confirmed[$k].ToString('yyyy-MM-dd')), over a year ago" $c.Remedy)) }
         else { $checks.Add((New-DGCheck $area $c.Name OK "confirmed $($confirmed[$k].ToString('yyyy-MM-dd'))")) }
     }
 
@@ -555,7 +668,8 @@ function Get-DGHealthCheck {
     $checks = [System.Collections.Generic.List[object]]@($checks | Sort-Object -Stable { $order[$_.Area] })
 
     # Verdict: only what a reformat could lose (preservation and recovery), not upkeep.
-    $blocking = @($checks | Where-Object { $_.Status -in 'WARN', 'FAIL' -and $_.Area -in 'Preservation', 'Encryption' -and $_.Check -notlike 'Drive encryption*' })
+    $nonBlocking = @($script:DGHealthConfirmations.Values | Where-Object { $_.ContainsKey('Verdict') -and -not $_.Verdict } | ForEach-Object { $_.Name })
+    $blocking = @($checks | Where-Object { $_.Status -in 'WARN', 'FAIL' -and $_.Area -in 'Preservation', 'Encryption' -and $_.Check -notlike 'Drive encryption*' -and $_.Check -notin $nonBlocking })
     if ($blocking) { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' WARN "no: $(($blocking | ForEach-Object { $_.Check }) -join ', ')" 'Fix the warnings above first.')) }
     else { $checks.Add((New-DGCheck 'Verdict' 'Ready to reformat' OK 'yes: nothing found that a reformat would lose')) }
     return $checks
@@ -695,13 +809,13 @@ function Get-DGElevatedCheck {
 function Invoke-DGHealth {
     <#
         dg-health: device health (preservation, encryption, updates, uptime, disk, security, stability,
-        space, startup, battery), read-only. -Record saves a snapshot; -Confirmed RecoveryKey|AccountRecovery
-        records a confirmation; -Elevated adds readings that need administrator rights (one Windows prompt:
+        space, startup, battery), read-only. -Record saves a snapshot; -Confirmed
+        RecoveryKey|AccountRecovery|OfflineBackup records a confirmation; -Elevated adds readings that need administrator rights (one Windows prompt:
         BitLocker detail, TPM, Secure Boot, SSD wear, shadow copy writers, restore points); -PassThru
         returns the checks.
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([switch]$Record, [ValidateSet('RecoveryKey', 'AccountRecovery')][string]$Confirmed, [switch]$Elevated, [switch]$PassThru)
+    param([switch]$Record, [ValidateSet('RecoveryKey', 'AccountRecovery', 'OfflineBackup')][string]$Confirmed, [switch]$Elevated, [switch]$PassThru)
     if ($Confirmed) {
         Confirm-DGHealthItem -Name $Confirmed
         if (-not $WhatIfPreference -and -not $env:DG_QUIET) { Write-Host "Recorded: $($script:DGHealthConfirmations[$Confirmed].Name), $((Get-Date).ToString('yyyy-MM-dd'))." -ForegroundColor Green }

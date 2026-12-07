@@ -33,6 +33,9 @@ BeforeAll {
             Temp     = [pscustomobject]@{ Path = 'C:\Temp'; SizeMB = 300; Newest = (Get-Date); Partial = $false }
             Startup  = @('OneDrive', 'Security notification')
             Battery  = [pscustomobject]@{ DesignMWh = 60000; FullChargeMWh = 55000 }
+            Windows  = [pscustomobject]@{ Product = 'Windows 11'; Version = '25H2'; Edition = 'Professional'; Build = 26200 }
+            Lifecycle = @([pscustomobject]@{ Product = 'Windows 11'; Version = '25H2'; HomePro = (Get-Date).Date.AddDays(400); Enterprise = (Get-Date).Date.AddDays(700); Estimated = $false })
+            Sac      = 'Off'
         }
         foreach ($k in $Set.Keys) { $script:Up[$k] = $Set[$k] }
         Mock -ModuleName DeviceGuider.Health Get-DGUpdateHistory { $script:Up.Update }
@@ -46,9 +49,12 @@ BeforeAll {
         Mock -ModuleName DeviceGuider.Health Get-DGTempSize { $script:Up.Temp }
         Mock -ModuleName DeviceGuider.Health Get-DGStartupItem { $script:Up.Startup }
         Mock -ModuleName DeviceGuider.Health Get-DGBatteryCapacity { $script:Up.Battery }
+        Mock -ModuleName DeviceGuider.Health Get-DGWindowsVersion { $script:Up.Windows }
+        Mock -ModuleName DeviceGuider.Health Get-DGWindowsLifecycle { $script:Up.Lifecycle }
+        Mock -ModuleName DeviceGuider.Health Get-DGSmartAppControl { $script:Up.Sac }
     }
     function Get-Check([object[]]$Checks, [string]$Name) { $Checks | Where-Object Check -eq $Name }
-    function Confirm-All { Confirm-DGHealthItem -Name RecoveryKey; Confirm-DGHealthItem -Name AccountRecovery }
+    function Confirm-All { Confirm-DGHealthItem -Name RecoveryKey; Confirm-DGHealthItem -Name AccountRecovery; Confirm-DGHealthItem -Name OfflineBackup }
 }
 
 Describe 'Device health settings' {
@@ -188,6 +194,7 @@ Describe 'Device health upkeep (phase 2)' {
     AfterEach { Remove-DGTestSandbox $script:sb }
 
     It 'reports a healthy device as OK in every upkeep area' {
+        Set-DGHealthSetting -SmartAppControl Off | Out-Null
         $c = @(Get-DGUpkeepCheck)
         ($c | Select-Object -ExpandProperty Area -Unique) | Should -Be @('Updates', 'Uptime', 'Disk', 'Security')
         @($c | Where-Object Status -ne 'OK') | Should -BeNullOrEmpty
@@ -386,6 +393,104 @@ Describe 'Device health elevated readings' {
         Mock -ModuleName DeviceGuider.Health Invoke-DGHealthElevatedReading { throw 'should not run' }
         $null = Invoke-DGHealth -PassThru
         Should -Invoke -ModuleName DeviceGuider.Health Invoke-DGHealthElevatedReading -Times 0
+    }
+}
+
+Describe 'Device health v0.16: Windows version, Smart App Control, offline backup' {
+    BeforeEach { $script:sb = New-DGTestSandbox; Mock-HealthProbes }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'grades Windows version support: <Days> days left is <Status>' -TestCases @(
+        @{ Days = 400; Status = 'OK' }
+        @{ Days = 30; Status = 'WARN' }
+        @{ Days = -5; Status = 'FAIL' }
+    ) {
+        param($Days, $Status)
+        Mock-UpkeepProbes @{ Lifecycle = @([pscustomobject]@{ Product = 'Windows 11'; Version = '25H2'; HomePro = (Get-Date).Date.AddDays($Days); Enterprise = $null; Estimated = $false }) }
+        $r = Get-Check @(Get-DGUpkeepCheck) 'Windows version'
+        $r.Status | Should -Be $Status
+        $r.Detail | Should -BeLike 'Windows 11 25H2 (Professional)*'
+    }
+    It 'uses the enterprise date for Enterprise and Education, and says "about" for estimated dates' {
+        Mock-UpkeepProbes @{
+            Windows   = [pscustomobject]@{ Product = 'Windows 11'; Version = '25H2'; Edition = 'Education'; Build = 26200 }
+            Lifecycle = @([pscustomobject]@{ Product = 'Windows 11'; Version = '25H2'; HomePro = (Get-Date).Date.AddDays(-1); Enterprise = (Get-Date).Date.AddDays(300); Estimated = $true })
+        }
+        $r = Get-Check @(Get-DGUpkeepCheck) 'Windows version'
+        $r.Status | Should -Be 'OK'
+        $r.Detail | Should -BeLike '*until about *'
+    }
+    It 'warns when the version or edition is not in the table, and reports INFO when unreadable' {
+        Mock-UpkeepProbes @{ Windows = [pscustomobject]@{ Product = 'Windows 11'; Version = '27H2'; Edition = 'Core'; Build = 28000 } }
+        (Get-Check @(Get-DGUpkeepCheck) 'Windows version').Detail | Should -BeLike '*not in the lifecycle table'
+        Mock-UpkeepProbes @{ Windows = [pscustomobject]@{ Product = 'Windows 11'; Version = '25H2'; Edition = 'EnterpriseS'; Build = 26200 } }
+        (Get-Check @(Get-DGUpkeepCheck) 'Windows version').Status | Should -Be 'WARN'
+        Mock-UpkeepProbes @{ Windows = $null }
+        (Get-Check @(Get-DGUpkeepCheck) 'Windows version').Status | Should -Be 'INFO'
+    }
+    It 'merges devices.json windowsLifecycle rows over the engine table' {
+        $engine = @(Get-DGWindowsLifecycle)
+        ($engine | Where-Object { $_.Product -eq 'Windows 11' -and $_.Version -eq '24H2' }).HomePro | Should -Be ([datetime]'2026-10-13')
+        @{ schemaVersion = 1; roles = @{ base = @{ items = @() } }; windowsLifecycle = @(
+                @{ product = 'Windows 11'; version = '24H2'; homePro = '2026-12-31' }
+                @{ product = 'Windows 11'; version = '27H2'; homePro = '2030-10-08'; estimated = $true }) } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $sb.ConfigRoot 'devices.json') -Encoding utf8
+        $all = @(Get-DGWindowsLifecycle)
+        $r = $all | Where-Object { $_.Version -eq '24H2' }
+        $r.HomePro | Should -Be ([datetime]'2026-12-31')
+        $r.Enterprise | Should -Be ([datetime]'2027-10-12')   # kept from the engine row
+        ($all | Where-Object { $_.Version -eq '27H2' }).Estimated | Should -BeTrue
+        $all.Count | Should -Be ($engine.Count + 1)
+    }
+    It 'refuses an invalid windowsLifecycle row' -TestCases @(
+        @{ Row = @{ product = 'Windows 12'; version = '25H2'; homePro = '2030-01-01' }; Message = '*product*' }
+        @{ Row = @{ product = 'Windows 11'; version = 'latest'; homePro = '2030-01-01' }; Message = '*version*' }
+        @{ Row = @{ product = 'Windows 11'; version = '25H2'; homePro = 'soon' }; Message = '*date*' }
+        @{ Row = @{ product = 'Windows 11'; version = '25H2' }; Message = '*needs homePro or enterprise*' }
+        @{ Row = @{ product = 'Windows 11'; version = '25H2'; homePro = '2030-01-01'; ltsc = '2032-01-01' }; Message = '*unknown field*' }
+    ) {
+        param($Row, $Message)
+        @{ schemaVersion = 1; roles = @{ base = @{ items = @() } }; windowsLifecycle = @($Row) } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $sb.ConfigRoot 'devices.json') -Encoding utf8
+        { Test-DGDeviceManifest } | Should -Throw $Message
+    }
+    It 'reports Smart App Control as information, OK only when it matches the expected state' {
+        $r = Get-Check @(Get-DGUpkeepCheck) 'Smart App Control'
+        $r.Status | Should -Be 'INFO'
+        $r.Remedy | Should -BeLike '*-SmartAppControl Off'
+        Set-DGHealthSetting -SmartAppControl off | Out-Null
+        (Get-Content (Join-Path $sb.DGHome 'device.json') -Raw | ConvertFrom-Json).health.smartAppControl | Should -BeExactly 'Off'
+        (Get-Check @(Get-DGUpkeepCheck) 'Smart App Control').Status | Should -Be 'OK'
+        Mock-UpkeepProbes @{ Sac = 'On' }
+        $r = Get-Check @(Get-DGUpkeepCheck) 'Smart App Control'
+        $r.Status | Should -Be 'INFO'
+        $r.Detail | Should -Be 'on; this device expects off'
+        Mock-UpkeepProbes @{ Sac = $null }
+        (Get-Check @(Get-DGUpkeepCheck) 'Smart App Control').Status | Should -Be 'INFO'
+        Set-DGHealthSetting -SmartAppControl '' | Out-Null
+        (Get-DGHealthSetting).SmartAppControl | Should -Be ''
+    }
+    It 'refuses an invalid Smart App Control expectation in device.json' {
+        $p = Join-Path $sb.DGHome 'device.json'
+        $d = Get-Content $p -Raw | ConvertFrom-Json
+        $d | Add-Member -NotePropertyName health -NotePropertyValue ([pscustomobject]@{ smartAppControl = 'Sometimes' }) -Force
+        $d | ConvertTo-Json -Depth 6 | Set-Content $p -Encoding utf8
+        { Get-DGHealthSetting } | Should -Throw '*smartAppControl must be one of*'
+    }
+    It 'grades the offline backup by age and never lets it block the verdict' {
+        Confirm-DGHealthItem -Name RecoveryKey; Confirm-DGHealthItem -Name AccountRecovery
+        $c = Get-DGHealthCheck
+        (Get-Check $c 'Offline backup made').Detail | Should -Be 'never confirmed'
+        (Get-Check $c 'Ready to reformat').Status | Should -Be 'OK'
+        dg-health -Confirmed OfflineBackup
+        (Get-Check (Get-DGHealthCheck) 'Offline backup made').Status | Should -Be 'OK'
+        $file = Join-Path $sb.DGHome 'state\health\confirmations.json'
+        $j = Get-Content $file -Raw | ConvertFrom-Json
+        $j.OfflineBackup = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
+        $j | ConvertTo-Json | Set-Content $file -Encoding utf8
+        $r = Get-Check (Get-DGHealthCheck) 'Offline backup made'
+        $r.Status | Should -Be 'WARN'
+        $r.Detail | Should -BeLike '*40 days ago (over 35)'
+        Set-DGHealthSetting -Threshold @{ offlineBackupWarnDays = 45 } | Out-Null
+        (Get-Check (Get-DGHealthCheck) 'Offline backup made').Status | Should -Be 'OK'
     }
 }
 

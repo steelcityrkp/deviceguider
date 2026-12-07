@@ -105,6 +105,23 @@ would any script you run.
 
 An entry needs `kind` and `id`, or `match`, or both.
 
+## The Windows lifecycle table
+
+`dg-health` knows when each Windows 10 and 11 version stops getting updates. `devices.json` can rows (a version newer than the engine, an LTSC edition) or correct a date. A row replaces the's row for the same product and version; a date it leaves out is kept from the engine.
+
+```json
+"windowsLifecycle": [
+  { "product": "Windows 11", "version": "27H2", "homePro": "2030-10-08", "estimated": true }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `product` | `Windows 10` or `Windows 11` |
+| `version` | As Windows shows it, e.g. `25H2` |
+| `homePro` / `enterprise` | End of updates (`yyyy-MM-dd`) for Home and Pro, and for Enterprise and Education. At least one |
+| `estimated` | `true` when the date is not yet on Microsoft's lifecycle page; `dg-health` says "about" |
+
 ## Upgrading manifest items (`-Upgrade`)
 
 ```powershell

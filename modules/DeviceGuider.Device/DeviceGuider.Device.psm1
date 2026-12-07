@@ -17,6 +17,7 @@
     git settings). An item may add 'roles' (only on devices with one of them) and 'detect', a PowerShell test that finds it when its own probe cannot
     (an app installed outside winget). Any item can be check-only ("install": false) with a "remedy" to show instead.
     devices.json may also hold a 'drop' list: things never to (re)install. Nothing is removed automatically.
+    And a 'windowsLifecycle' list: rows for dg-health's table of Windows end-of-updates dates.
 #>
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -91,7 +92,7 @@ function Get-DGDeviceManifest {
     $what = 'Device manifest (devices.json)'
     $j = Read-DGJson -Path $path -Description $what
     if ((Get-DGDefinitionProp $j 'schemaVersion') -ne 1) { throw "${what}: unsupported or missing schemaVersion (expected 1)." }
-    foreach ($k in @($j.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin 'schemaVersion', 'description', 'roles', 'drop') { throw "${what}: unknown field '$k'." } }
+    foreach ($k in @($j.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin 'schemaVersion', 'description', 'roles', 'drop', 'windowsLifecycle') { throw "${what}: unknown field '$k'." } }
     $r = Get-DGDefinitionProp $j 'roles'
     foreach ($role in @(if ($r) { $r.PSObject.Properties })) {
         if ($role.Name -notmatch '^[a-z][a-z0-9-]*$') { throw "${what}: role name '$($role.Name)' must be lowercase letters, digits and '-'." }
@@ -127,6 +128,40 @@ function Get-DGDeviceDrop {
     }
 }
 
+function Get-DGDeviceWindowsLifecycle {
+    <#
+        The 'windowsLifecycle' list in config/devices.json: rows that add to or correct the engine's
+        table of when each Windows version stops getting updates (read by dg-health). Each row:
+        product ('Windows 10' or 'Windows 11'), version (e.g. 25H2), homePro and/or enterprise
+        (yyyy-MM-dd), estimated (true when not yet on Microsoft's lifecycle page).
+    #>
+    [CmdletBinding()] param()
+    $path = Get-DGDeviceManifestPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    $what = 'Device manifest (devices.json), windowsLifecycle'
+    $j = Read-DGJson -Path $path -Description 'Device manifest (devices.json)'
+    $date = {
+        param($v, $field, $label)
+        if ($null -eq $v -or "$v" -eq '') { return $null }
+        if ($v -is [datetime]) { return $v.Date }
+        $d = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact([string]$v, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$d)) { throw "${what}: '$label' ${field} must be a date (yyyy-MM-dd)." }
+        $d
+    }
+    foreach ($raw in @(Get-DGDefinitionProp $j 'windowsLifecycle' | Where-Object { $null -ne $_ })) {
+        $p = { param($n) Get-DGDefinitionProp $raw $n }
+        foreach ($k in @($raw.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin 'product', 'version', 'homePro', 'enterprise', 'estimated') { throw "${what}: unknown field '$k'." } }
+        $product = [string](& $p 'product'); $version = [string](& $p 'version')
+        if ($product -notin 'Windows 10', 'Windows 11') { throw "${what}: product must be 'Windows 10' or 'Windows 11' (got '$product')." }
+        if ($version -notmatch '^\d{2}H[12]$') { throw "${what}: version must look like 25H2 (got '$version')." }
+        $label = "$product $version"
+        $hp = & $date (& $p 'homePro') 'homePro' $label
+        $ent = & $date (& $p 'enterprise') 'enterprise' $label
+        if (-not $hp -and -not $ent) { throw "${what}: '$label' needs homePro or enterprise." }
+        [pscustomobject]@{ Product = $product; Version = $version.ToUpperInvariant(); HomePro = $hp; Enterprise = $ent; Estimated = [bool](& $p 'estimated') }
+    }
+}
+
 function Get-DGDeviceRole {
     <# This device's roles: 'base' plus device.json 'roles'. Chosen = whether roles were ever chosen here. #>
     [CmdletBinding()] param()
@@ -159,6 +194,7 @@ function Test-DGDeviceManifest {
     [CmdletBinding()] param()
     $null = Get-DGDeviceManifest
     $null = @(Get-DGDeviceDrop)
+    $null = @(Get-DGDeviceWindowsLifecycle)
     $null = @(Get-DGWorkspaceDeviceItem)
 }
 

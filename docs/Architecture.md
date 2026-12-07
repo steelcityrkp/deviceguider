@@ -137,7 +137,7 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    "ready to reformat" verdict. v0.10 adds upkeep: updates, restarts, uptime, disk space and
    health, Defender and the firewall. v0.11 adds stability, Temp size, startup programs and
    battery capacity. v0.12 adds the `devices.json` drop list ("never reinstall", flagged
-   at startup). v0.14: per-device thresholds. v0.15: `-Elevated`, readings that need administrator rights in one prompt (BitLocker detail, TPM, Secure Boot, SSD wear, shadow copy writers, restore points).
+   at startup). v0.14: per-device thresholds. v0.15: `-Elevated`, readings that need administrator rights in one prompt (BitLocker detail, TPM, Secure Boot, SSD wear, shadow copy writers, restore points). v0.16: Windows version support (a lifecycle table, extendable in configuration), Smart App Control (informational), and a recurring offline-backup confirmation.
 3. **Credential recovery planning.** For each provider and account: recovery path, MFA
    factors, where secrets live. Metadata only. First step (v0.7): `dg-health -Confirmed
    AccountRecovery` records the date it was checked by hand.
