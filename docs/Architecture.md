@@ -155,7 +155,7 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
 7. **Further providers.** First version (v0.4): workspace definitions and contexts for the
    Azure CLI and Basecamp CLI, GitHub organization checks, `ws-<id>` workspace shells and the
    read-only `dg-map` ([WorkspaceContexts.md](WorkspaceContexts.md)); v0.5: a Microsoft Edge
-   profile per workspace for browser sign-ins (`edge-<ws>`, [BrowserProfiles.md](BrowserProfiles.md)); v0.17: the start page as each profile's new tab (`dg-edge-newtab`, an extension loaded once by hand). Next: git commit identity
+   profile per workspace for browser sign-ins (`edge-<ws>`, [BrowserProfiles.md](BrowserProfiles.md)); v0.17: the start page as each profile's new tab (`dg-edge-newtab`, an extension loaded once by hand); v0.18: shared Claude identities, an explicit opt-in (`sharesIdentityWith`) for a second workspace on the same login with its own directory and context ([ClaudeEnvironments.md](ClaudeEnvironments.md#shared-identities-sharesidentitywith)). Next: git commit identity
    per workspace, Claude plugin, marketplace and skill provisioning from the definitions. Other
    cloud CLIs and MCP connectors per workspace, following the Claude provider's pattern: portable definition,
    device-local verified identity, launchers that fail safe.

@@ -92,7 +92,7 @@ function Get-DGWorkspaceMap {
             $r = Test-DGClaudeIdentity -Workspace $ws -Executable $exe
             $who = "$(Get-DGProp $r.AuthStatus 'orgName') / $(Get-DGProp $r.AuthStatus 'subscriptionType')"
             switch ($r.Status) {
-                'Valid' { & $row $ws 'Claude login' OK $who $e.ConfigDirectory }
+                'Valid' { & $row $ws 'Claude login' OK $(if ($r.ShareNote) { "$who, $($r.ShareNote)" } else { $who }) $e.ConfigDirectory }
                 'NotAuthenticated' { & $row $ws 'Claude login' Missing 'not signed in' $e.ConfigDirectory (Get-DGIdentityRemedy $r $e.Command) }
                 'NotEnrolled' { & $row $ws 'Claude login' Warn "$who (not enrolled)" '' (Get-DGIdentityRemedy $r $e.Command) }
                 default { & $row $ws 'Claude login' Mismatch $r.Status ($r.Problems -join ' ') (Get-DGIdentityRemedy $r $e.Command) }

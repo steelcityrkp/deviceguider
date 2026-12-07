@@ -92,6 +92,7 @@ Start from `examples/config/claude.json`; normally you edit only `environments`.
 | `environments[].subscription` | display label |
 | `environments[].configDirectory` | Claude configuration directory, for example `~/.claude-home`; unique, outside the workspace root, never `~/.claude` |
 | `environments[].expectedIdentity` | non-identifying expectations every login must meet: `authMethod`, `apiProvider`, `subscriptionType`, optional `orgName` (omit it if the name is private) |
+| `environments[].sharesIdentityWith` | optional: another environment's workspace id whose enrolled identity this environment shares (same login and org, own directory and context). Not its own, not unknown, not one that shares in turn; the `configDirectory` stays unique. See [ClaudeEnvironments.md](ClaudeEnvironments.md#shared-identities-sharesidentitywith) |
 | `recoveryCommands`, `informationalArguments`, `subcommands` | how launcher invocations are classified; keep the example's values unless Claude Code changes |
 | `guardedEnvironmentVariables` | variables that make launchers refuse work, because they would bypass the workspace login |
 | `legacy.paths` | the unqualified Claude environment, for retirement |

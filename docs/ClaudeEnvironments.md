@@ -65,7 +65,7 @@ Validation (`Test-DGClaudeIdentity`) produces one status:
 | `Valid` | Logged in, reported `configDirectory` is the workspace's directory, portable expectations met, device contract matches (`orgId`, `subscriptionType`, `authMethod`, `apiProvider`, email hash) | yes |
 | `NotAuthenticated` | Not logged in, or the directory does not exist | no |
 | `NotEnrolled` | Logged in and consistent, but no contract on this device yet | no |
-| `Mismatch` | Wrong org/plan/email, a different reported `configDirectory` (for example `CLAUDE_CONFIG_DIR` overridden in settings), or an org already enrolled for another workspace | no |
+| `Mismatch` | Wrong org/plan/email, a different reported `configDirectory` (for example `CLAUDE_CONFIG_DIR` overridden in settings), or an org already enrolled for another workspace (unless the two [share an identity](#shared-identities-sharesidentitywith)) | no |
 | `Error` | `auth status` output could not be parsed | no |
 
 Contracts live in `%LOCALAPPDATA%\DeviceGuider\identities\claude.json`. They contain `orgId`,
@@ -80,6 +80,38 @@ Enrollment (`dg-claude-enroll <ws>`) never trusts whatever account happens to be
   independently, for example from `claude-<ws> auth status` on a device you trust) or
   typing the workspace id at the prompt;
 * it refuses to replace a different existing contract without `-Force`.
+
+## Shared identities (`sharesIdentityWith`)
+
+Normally an organization belongs to one workspace: logging a second environment into an org
+already enrolled elsewhere is a `Mismatch`. Sometimes a second workspace legitimately uses the
+same login, for example a separate development track of an organization that needs its own
+folder, its own Claude configuration directory and its own context, so that its sessions never
+inherit the main workspace's settings, plugins, memory or history. Opt in explicitly in
+`claude.json`:
+
+```json
+{ "workspace": "acme-dev", "command": "claude-acme-dev", "configDirectory": "~/.claude-acme-dev",
+  "expectedIdentity": { "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "team" },
+  "sharesIdentityWith": "acme" }
+```
+
+* The environment (the *sharer*) accepts the org enrolled for the named workspace (the
+  *owner*), and only that one. Its login must match the owner's contract: `orgId`,
+  `subscriptionType`, `authMethod`, `apiProvider` and email hash. Any other org, including one
+  enrolled for a third workspace, is still a `Mismatch`.
+* The sharer is enrolled on its own (`dg-claude-enroll acme-dev`) and gets its own contract,
+  validated as usual. Enroll the owner first: until it has a contract the sharer is
+  `NotEnrolled` and enrollment refuses.
+* The owner keeps validating normally; the sharer's contract does not count against it.
+  Several environments may share with the same owner; they all form one identity group.
+* Shares are one level deep. `claude.json` is refused when the named workspace is unknown (no
+  environment), is the environment's own, or itself shares with another (a chain or a cycle).
+  The configuration directory stays unique: sharing an identity never means sharing a
+  directory, credentials, settings or history.
+* Shown as intended, never as a warning: `dg-claude-status` (*Detail* `shares identity with
+  acme` on the sharer, `identity shared with acme-dev` on the owner), `dg-doctor` (OK) and
+  `dg-map` (✔).
 
 ## Authenticate and enroll
 

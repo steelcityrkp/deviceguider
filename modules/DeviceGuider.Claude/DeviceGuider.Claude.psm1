@@ -34,12 +34,42 @@ function Get-DGClaudeConfig {
         $dir = Expand-DGPath $e.configDirectory
         if ($seenWs.ContainsKey($e.workspace)) { throw "Claude configuration: workspace '$($e.workspace)' has more than one environment." }
         if ($seenCmd.ContainsKey($e.command)) { throw "Claude configuration: duplicate command '$($e.command)'." }
-        if ($seenDir.ContainsKey($dir.ToLowerInvariant())) { throw "Claude configuration: configuration directory '$dir' is shared by more than one environment." }
+        if ($seenDir.ContainsKey($dir.ToLowerInvariant())) { throw "Claude configuration: configuration directory '$dir' is shared by more than one environment ('$($seenDir[$dir.ToLowerInvariant()])' and '$($e.workspace)'). Each environment keeps its own, even when it shares an identity." }
         foreach ($l in $legacyDirs) { if (Test-DGSamePath $dir $l) { throw "Claude configuration: '$($e.command)' uses the legacy configuration location '$dir'." } }
-        $seenWs[$e.workspace] = $true; $seenCmd[$e.command] = $true; $seenDir[$dir.ToLowerInvariant()] = $true
+        $seenWs[$e.workspace] = $true; $seenCmd[$e.command] = $true; $seenDir[$dir.ToLowerInvariant()] = $e.workspace
     }
+    Test-DGClaudeIdentityShare -Config $cfg
     if ($null -ne $cfg.PSObject.Properties['provision']) { Test-DGClaudeProvisionDefinition -Config $cfg }
     return $cfg
+}
+
+function Get-DGClaudeShareTarget([object]$Environment) {
+    <# The workspace an environment shares its identity with ('sharesIdentityWith'), or ''. #>
+    if ($null -eq $Environment.PSObject.Properties['sharesIdentityWith'] -or $null -eq $Environment.sharesIdentityWith) { return '' }
+    return [string]$Environment.sharesIdentityWith
+}
+
+function Test-DGClaudeIdentityShare {
+    <#
+        Validates 'sharesIdentityWith': it must name another environment's workspace, and that
+        environment must not share in turn (no chains, so no cycles either). Shares are one level
+        deep: every environment in a share group names the same owner.
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)]$Config)
+    $envs = @($Config.environments)
+    $byWs = @{}; foreach ($e in $envs) { $byWs[[string]$e.workspace] = $e }
+    foreach ($e in $envs) {
+        if ($null -eq $e.PSObject.Properties['sharesIdentityWith']) { continue }
+        $target = $e.sharesIdentityWith
+        if ($target -isnot [string] -or [string]::IsNullOrWhiteSpace($target)) { throw "Claude configuration: '$($e.command)' sharesIdentityWith must be a workspace id." }
+        if ($target -eq $e.workspace) { throw "Claude configuration: '$($e.command)' cannot share its identity with its own workspace '$target'." }
+        if (-not $byWs.ContainsKey($target)) { throw "Claude configuration: '$($e.command)' shares its identity with unknown workspace '$target' (no Claude environment is defined for it)." }
+        $next = Get-DGClaudeShareTarget $byWs[$target]
+        if ($next) {
+            $kind = if ($next -eq $e.workspace) { 'a cycle' } else { 'a chain' }
+            throw "Claude configuration: '$($e.command)' shares its identity with '$target', which itself shares with '$next' ($kind). Name the owning workspace directly; shares are one level deep."
+        }
+    }
 }
 
 function Get-DGClaudeEnvironment {
@@ -57,6 +87,7 @@ function Get-DGClaudeEnvironment {
             Subscription     = if (($null -ne $e.PSObject.Properties['subscription'])) { [string]$e.subscription } else { '' }
             ConfigDirectory  = Expand-DGPath $e.configDirectory
             ExpectedIdentity = $expected
+            SharesIdentityWith = Get-DGClaudeShareTarget $e
         }
     }
     if (-not $Workspace) { return $all }
@@ -155,18 +186,43 @@ function Get-DGProp($Object, [string]$Name) {
     return $null
 }
 
+function Get-DGClaudeIdentityGroup {
+    <#
+        The workspaces whose environments share one identity with -Workspace: the owner (the
+        workspace that 'sharesIdentityWith' names) and every environment that shares with it.
+        A workspace that shares with no one, and that no one shares with, is a group of one.
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Workspace, $Environments = @(Get-DGClaudeEnvironment))
+    $self = $Environments | Where-Object Workspace -eq $Workspace
+    $owner = if ($self -and $self.SharesIdentityWith) { $self.SharesIdentityWith } else { $Workspace }
+    @($owner) + @($Environments | Where-Object SharesIdentityWith -eq $owner | ForEach-Object Workspace) | Select-Object -Unique
+}
+
+function Get-DGClaudeShareNote {
+    <# 'shares identity with <owner>', 'identity shared with <a>, <b>', or '' (for display). #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Workspace, $Environments = @(Get-DGClaudeEnvironment))
+    $self = $Environments | Where-Object Workspace -eq $Workspace
+    if ($self -and $self.SharesIdentityWith) { return "shares identity with $($self.SharesIdentityWith)" }
+    $sharers = @($Environments | Where-Object SharesIdentityWith -eq $Workspace | ForEach-Object Workspace)
+    if ($sharers) { return "identity shared with $($sharers -join ', ')" }
+    return ''
+}
+
 function Test-DGClaudeIdentity {
     <#
         Validates a workspace's authenticated identity against:
           1. configuration isolation (reported configDirectory),
           2. portable expectations (config/claude.json expectedIdentity),
           3. the device-local enrolled contract (identities/claude.json),
-          4. uniqueness against other workspaces' contracts.
+          4. uniqueness against other workspaces' contracts, except within the environment's
+             identity share group (sharesIdentityWith), where the owner's contract must match.
         Status: Valid | NotAuthenticated | NotEnrolled | Mismatch | Error
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Workspace, $AuthStatus, [string]$Executable)
     $envDef = Get-DGClaudeEnvironment -Workspace $Workspace
+    $group = @(Get-DGClaudeIdentityGroup -Workspace $Workspace)
+    $owner = $envDef.SharesIdentityWith
     $problems = [System.Collections.Generic.List[string]]::new()
     if ($null -eq $AuthStatus -and -not (Test-Path -LiteralPath $envDef.ConfigDirectory -PathType Container)) {
         # Do not invoke Claude here: it would create the directory as a side effect.
@@ -174,7 +230,7 @@ function Test-DGClaudeIdentity {
         $problems.Add("Configuration directory '$($envDef.ConfigDirectory)' does not exist.")
     }
     if ($null -eq $AuthStatus) { $AuthStatus = Get-DGClaudeAuthStatus -Workspace $Workspace -Executable $Executable }
-    $result ={ param($s) [pscustomobject]@{ PSTypeName = 'DeviceGuider.ClaudeIdentityResult'; Workspace = $Workspace; Status = $s; Problems = $problems.ToArray(); AuthStatus = $AuthStatus; Contract = $contract } }
+    $result ={ param($s) [pscustomobject]@{ PSTypeName = 'DeviceGuider.ClaudeIdentityResult'; Workspace = $Workspace; Status = $s; Problems = $problems.ToArray(); AuthStatus = $AuthStatus; Contract = $contract; SharesIdentityWith = $owner; ShareNote = (Get-DGClaudeShareNote -Workspace $Workspace) } }
     $contract = $null
 
     if (Get-DGProp $AuthStatus 'parseError') { $problems.Add($AuthStatus.parseError); return (& $result 'Error') }
@@ -194,11 +250,29 @@ function Test-DGClaudeIdentity {
     $contract = Get-DGClaudeContract -Workspace $Workspace -Store $store
     $orgId = [string](Get-DGProp $AuthStatus 'orgId')
     foreach ($p in $store.contracts.PSObject.Properties) {
-        if ($p.Name -ne $Workspace -and $orgId -and $p.Value.orgId -eq $orgId) {
+        if ($p.Name -ne $Workspace -and $p.Name -notin $group -and $orgId -and $p.Value.orgId -eq $orgId) {
             $problems.Add("orgId $orgId is enrolled for workspace '$($p.Name)', not '$Workspace'. This environment is logged into another workspace's organization.")
         }
     }
+    # A shared identity is the owner's identity: the login must match the owner's contract too.
+    $ownerContract = $null
+    if ($owner) {
+        $ownerContract = Get-DGClaudeContract -Workspace $owner -Store $store
+        if ($ownerContract) {
+            foreach ($k in 'orgId', 'subscriptionType', 'authMethod', 'apiProvider') {
+                $expected = [string](Get-DGProp $ownerContract $k)
+                $actual = [string](Get-DGProp $AuthStatus $k)
+                if ($expected -and $actual -ne $expected) { $problems.Add("$k is '$actual', but '$owner' (whose identity this environment shares) is enrolled with '$expected'.") }
+            }
+            $ownerHash = Get-DGProp $ownerContract 'emailSha256'
+            if ($ownerHash -and (Get-DGEmailHash (Get-DGProp $AuthStatus 'email')) -ne $ownerHash) { $problems.Add("Login email differs from the identity enrolled for '$owner' (shared).") }
+        }
+    }
     if ($problems.Count) { return (& $result 'Mismatch') }
+    if ($owner -and -not $ownerContract) {
+        $problems.Add("This environment shares its identity with '$owner', which has no enrolled contract on this device; enroll '$owner' first.")
+        return (& $result 'NotEnrolled')
+    }
     if (-not $contract) { $problems.Add('No identity contract is enrolled on this device.'); return (& $result 'NotEnrolled') }
 
     foreach ($k in 'orgId', 'subscriptionType', 'authMethod', 'apiProvider') {
@@ -216,7 +290,11 @@ function Get-DGIdentityRemedy {
     param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)][string]$Command)
     switch ($Result.Status) {
         'NotAuthenticated' { "Log in with '$Command auth login' (choose the correct organization), then verify with 'dg-claude-enroll $($Result.Workspace)'." }
-        'NotEnrolled' { "Verify and enroll the identity: 'dg-claude-enroll $($Result.Workspace)'. Inspect with '$Command auth status'." }
+        'NotEnrolled' {
+            $owner = Get-DGProp $Result 'SharesIdentityWith'
+            if ($owner -and -not (Get-DGClaudeContract -Workspace $owner)) { "Enroll '$owner' first ('dg-claude-enroll $owner'), then 'dg-claude-enroll $($Result.Workspace)'." }
+            else { "Verify and enroll the identity: 'dg-claude-enroll $($Result.Workspace)'. Inspect with '$Command auth status'." }
+        }
         'Mismatch' { "If logged into the wrong account: '$Command auth logout' then '$Command auth login'. If the account legitimately changed: 'dg-claude-enroll $($Result.Workspace) -Force'." }
         default { "Inspect with '$Command auth status --text' and run 'dg-doctor'." }
     }
@@ -245,6 +323,7 @@ function Register-DGClaudeIdentity {
     foreach ($k in 'configDirectory', 'email', 'orgName', 'orgId', 'subscriptionType', 'authMethod', 'apiProvider') {
         Write-Host ('  {0,-17} {1}' -f $k, (Get-DGProp $status $k))
     }
+    if ($envDef.SharesIdentityWith) { Write-Host "  (by configuration, '$Workspace' shares its identity with '$($envDef.SharesIdentityWith)': the login must be the one enrolled for '$($envDef.SharesIdentityWith)'.)" -ForegroundColor DarkCyan }
 
     # Everything except "not enrolled yet" / "contract differs" must already be clean.
     $check = Test-DGClaudeIdentity -Workspace $Workspace -AuthStatus $status
@@ -306,7 +385,7 @@ function Get-DGClaudeEnvironmentStatus {
             $row.Identity = $r.Status
             $row.Org = [string](Get-DGProp $r.AuthStatus 'orgName')
             $row.Plan = [string](Get-DGProp $r.AuthStatus 'subscriptionType')
-            $row.Detail = $r.Problems -join ' '
+            $row.Detail = if ($r.Status -eq 'Valid') { $r.ShareNote } else { $r.Problems -join ' ' }
         }
         elseif (-not $exe) { $row.Identity = 'NoExecutable' }
         [pscustomobject]$row
@@ -1053,7 +1132,7 @@ Register-DGProvider -Name 'Claude' -Order 20 -Status {
         $r = Test-DGClaudeIdentity -Workspace $e.Workspace -Executable $exe
         $desc = "$($e.ConfigDirectory) | $(Get-DGProp $r.AuthStatus 'orgName') / $(Get-DGProp $r.AuthStatus 'subscriptionType')"
         switch ($r.Status) {
-            'Valid' { New-DGCheck $area "$($e.Command) identity" OK $desc }
+            'Valid' { New-DGCheck $area "$($e.Command) identity" OK $(if ($r.ShareNote) { "$desc | $($r.ShareNote)" } else { $desc }) }
             'NotAuthenticated' { New-DGCheck $area "$($e.Command) identity" WARN 'Not logged in' (Get-DGIdentityRemedy $r $e.Command) }
             'NotEnrolled' { New-DGCheck $area "$($e.Command) identity" WARN "$desc | not enrolled" (Get-DGIdentityRemedy $r $e.Command) }
             default { New-DGCheck $area "$($e.Command) identity" FAIL ($r.Problems -join ' ') (Get-DGIdentityRemedy $r $e.Command) }

@@ -110,3 +110,89 @@ Describe 'Identity enrollment (dg-claude-enroll)' {
         (Register-DGClaudeIdentity home -ExpectedOrgId $Org.home 6>$null).Status | Should -Be 'Valid'
     }
 }
+
+Describe 'Shared identities (sharesIdentityWith)' {
+    BeforeAll {
+        function Set-Share {
+            <# Edits the sandbox claude.json: environment $From gets sharesIdentityWith $To, then $Extra runs. #>
+            param([string]$From, [string]$To, [scriptblock]$Extra)
+            $p = Join-Path $sb.ConfigRoot 'claude.json'
+            $c = Get-Content $p -Raw | ConvertFrom-Json
+            $e = $c.environments | Where-Object workspace -eq $From
+            $e | Add-Member -NotePropertyName sharesIdentityWith -NotePropertyValue $To -Force
+            if ($Extra) { & $Extra $c }
+            $c | ConvertTo-Json -Depth 10 | Set-Content $p
+        }
+    }
+    BeforeEach {
+        $script:sb = New-DGTestSandbox
+        # globex (team, no orgName expectation) shares acme's identity: same login, own directory.
+        Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.home -OrgId $Org.home -OrgName 'Personal' -SubscriptionType pro
+        Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.acme -OrgId $Org.acme -OrgName 'Acme Corp' -SubscriptionType team
+        Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.globex -OrgId $Org.acme -OrgName 'Acme Corp' -SubscriptionType team
+    }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'without a share, the same org in a second environment is a Mismatch' {
+        Register-DGClaudeIdentity acme -ExpectedOrgId $Org.acme 6>$null | Out-Null
+        { Register-DGClaudeIdentity globex -ExpectedOrgId $Org.acme 6>$null } | Should -Throw "*enrolled for workspace 'acme'*"
+        (Test-DGClaudeIdentity -Workspace globex).Status | Should -Be 'Mismatch'
+    }
+    It 'a valid share enrolls and validates both environments, shown as intended' {
+        Set-Share globex acme
+        Register-DGClaudeIdentity acme -ExpectedOrgId $Org.acme 6>$null | Out-Null
+        $r = Register-DGClaudeIdentity globex -ExpectedOrgId $Org.acme 6>$null
+        $r.Status | Should -Be 'Valid'
+        $r.SharesIdentityWith | Should -Be 'acme'
+        (Get-Store).contracts.globex.orgId | Should -Be $Org.acme
+        (Test-DGClaudeIdentity -Workspace acme).Status | Should -Be 'Valid'
+        $rows = @(Get-DGClaudeEnvironmentStatus)
+        ($rows | Where-Object Workspace -eq 'globex').Identity | Should -Be 'Valid'
+        ($rows | Where-Object Workspace -eq 'globex').Detail | Should -Be 'shares identity with acme'
+        ($rows | Where-Object Workspace -eq 'acme').Detail | Should -Be 'identity shared with globex'
+        # Only the Claude provider's diagnostics: the full doctor would probe other tools.
+        $claudeDoctor = (Get-DGProvider | Where-Object Name -eq 'Claude').Doctor
+        $checks = @(& $claudeDoctor 6>$null | Where-Object Check -in 'claude-globex identity', 'claude-acme identity')
+        $checks.Count | Should -Be 2
+        $checks.Status | Should -Not -Contain 'WARN'
+        $checks.Status | Should -Not -Contain 'FAIL'
+        ($checks | Where-Object Check -eq 'claude-globex identity').Detail | Should -Match 'shares identity with acme'
+    }
+    It 'a share to the wrong org is a Mismatch and cannot be enrolled' {
+        Set-Share globex acme
+        Register-DGClaudeIdentity acme -ExpectedOrgId $Org.acme 6>$null | Out-Null
+        Register-DGClaudeIdentity home -ExpectedOrgId $Org.home 6>$null | Out-Null
+        $other = 'dddddddd-0000-0000-0000-000000000004'
+        Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.globex -OrgId $other -OrgName 'Other' -SubscriptionType team
+        { Register-DGClaudeIdentity globex -ExpectedOrgId $other 6>$null } | Should -Throw "*'acme' (whose identity this environment shares) is enrolled with*"
+        # The share admits acme's org only: another enrolled workspace's org is still refused.
+        Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.globex -OrgId $Org.home -OrgName 'Personal' -SubscriptionType team
+        $r = Test-DGClaudeIdentity -Workspace globex
+        $r.Status | Should -Be 'Mismatch'
+        $r.Problems -join ' ' | Should -Match "enrolled for workspace 'home'"
+        Test-Path (Join-Path $env:DG_HOME 'identities\claude.json') | Should -BeTrue
+        (Get-Store).contracts.PSObject.Properties.Name | Should -Not -Contain 'globex'
+    }
+    It 'a share with a different login email in the same org is a Mismatch' {
+        Set-Share globex acme
+        Register-DGClaudeIdentity acme -ExpectedOrgId $Org.acme 6>$null | Out-Null
+        Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.globex -OrgId $Org.acme -OrgName 'Acme Corp' -SubscriptionType team -Email 'someone.else@example.test'
+        { Register-DGClaudeIdentity globex -ExpectedOrgId $Org.acme 6>$null } | Should -Throw "*differs from the identity enrolled for 'acme'*"
+    }
+    It 'requires the owner to be enrolled first' {
+        Set-Share globex acme
+        (Test-DGClaudeIdentity -Workspace globex).Status | Should -Be 'NotEnrolled'
+        { Register-DGClaudeIdentity globex -ExpectedOrgId $Org.acme 6>$null } | Should -Throw "*enroll 'acme' first*"
+    }
+    It 'refuses <Case>' -TestCases @(
+        @{ Case = 'an unknown target'; From = 'globex'; To = 'zzz'; Extra = $null; Msg = "*unknown workspace 'zzz'*" }
+        @{ Case = 'a share with itself'; From = 'globex'; To = 'globex'; Extra = $null; Msg = '*its own workspace*' }
+        @{ Case = 'a chain'; From = 'globex'; To = 'acme'; Extra = { param($c) ($c.environments | Where-Object workspace -eq 'acme') | Add-Member -NotePropertyName sharesIdentityWith -NotePropertyValue 'home' }; Msg = '*a chain*one level deep*' }
+        @{ Case = 'a cycle'; From = 'globex'; To = 'acme'; Extra = { param($c) ($c.environments | Where-Object workspace -eq 'acme') | Add-Member -NotePropertyName sharesIdentityWith -NotePropertyValue 'globex' }; Msg = '*a cycle*' }
+        @{ Case = 'the shared configuration directory'; From = 'globex'; To = 'acme'; Extra = { param($c) ($c.environments | Where-Object workspace -eq 'globex').configDirectory = ($c.environments | Where-Object workspace -eq 'acme').configDirectory }; Msg = '*shared by more than one environment*own*' }
+    ) {
+        param($Case, $From, $To, $Extra, $Msg)
+        Set-Share $From $To $Extra
+        { Get-DGClaudeConfig } | Should -Throw $Msg
+    }
+}
