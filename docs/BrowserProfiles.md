@@ -16,6 +16,7 @@ the other tools: Edge keeps the logins; DeviceGuider picks the profile, opens it
 | `edge-<ws> [url ...]` | Opens Edge in the workspace's profile, at the given addresses or the workspace's start page. A profile that does not exist yet is created (named) first |
 | `dg-edge-provision` | For every workspace with a `browser` section: creates a missing profile, writes its start page and a Start menu shortcut (`DeviceGuider\Edge - <name>`). `-WhatIf` shows the plan, `-Workspace <ws>` limits it |
 | `dg-edge-adopt <ws> <profile>` | Assigns an existing profile to a workspace on this device, by folder (`Default`, `Profile 2`) or by the name Edge shows |
+| `dg-edge-newtab [ws] [-Open]` | Builds an extension that shows the workspace's start page on every new tab; you load it once per profile (below) |
 | `dg-map` | Rows **Edge profile** (exists, and signed in to Edge or local only) and **Edge extensions** (the definition's extensions installed in that profile) |
 
 ## Configuration
@@ -64,14 +65,35 @@ is opened and lists it under that name in its profile menu. Edge can be running 
 `Local State` (Edge's list of profiles) is only read: for names, and whether a profile is signed in
 to Edge (not which account).
 
-## New tab and start pages (open question)
+## The start page as the new tab (`dg-edge-newtab`)
 
 `edge-<ws>` opens the workspace's start page
-(`%LOCALAPPDATA%\DeviceGuider\browser\start-<ws>.html`). Edge offers a custom new tab address
-only through policy, which applies to every profile and marks Edge as managed. Per-profile
-startup and home pages are protected preferences that cannot be written from outside Edge, and
-the settings layout varies between Edge versions. Making the start page each profile's new tab or
-home page is not solved yet.
+(`%LOCALAPPDATA%\DeviceGuider\browser\start-<ws>.html`). To see it on **every new tab** too,
+`dg-edge-newtab` builds a small extension per workspace in
+`%LOCALAPPDATA%\DeviceGuider\browser\newtab-<ws>`: a manifest that replaces the new tab page, and
+the start page bundled inside it (Edge accepts no address as a new tab page, only a page inside an
+extension). The other routes need policy (every profile, and Edge shows "managed by your
+organization") or protected preferences that only Edge may write.
+
+Edge does not let a program install an extension, so it is loaded by hand, **once per profile**:
+
+```powershell
+dg-edge-newtab              # builds newtab-<ws> for every workspace; -WhatIf shows the plan
+dg-edge-newtab acme -Open   # opens edge://extensions in the profile, if it has not loaded it yet
+```
+
+Then, in that profile's `edge://extensions`: switch on **Developer mode**, choose **Load
+unpacked**, and pick the `newtab-<ws>` folder. Open a new tab to check. After that:
+
+- **It stays up to date.** `dg-edge-newtab` and `dg-edge-provision` rewrite the folder when the
+  start page changes (only once it has been built); Edge picks up the change when it restarts.
+- **Developer mode warning.** Edge may warn about developer-mode extensions when it starts.
+  Dismissing the warning keeps the extension on.
+- **Not synced.** Edge sync does not carry an extension loaded from a folder: each device and
+  profile loads its own.
+- **Checked.** Once built, `dg-map` and `dg-doctor` show an **Edge new tab** row per workspace:
+  loaded and current, built but not loaded, turned off, or out of date. They read only the
+  extensions' folders and on/off state from the profile's preference files.
 
 ## Renaming a profile
 

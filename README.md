@@ -68,6 +68,7 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `edge-<ws> [url]` | Microsoft Edge in the workspace's own profile (its own sign-ins to claude.ai, Basecamp, the Azure portal...), at its start page or the given address: [docs/BrowserProfiles.md](docs/BrowserProfiles.md) |
 | `dg-edge-provision` | Create missing workspace Edge profiles (named), their start pages and Start menu shortcuts; never changes an existing profile. `-WhatIf` shows the plan |
 | `dg-edge-adopt <ws> <profile>` | Assign an existing Edge profile (for example `Default`) to a workspace on this device |
+| `dg-edge-newtab [ws] [-Open]` | Build an extension that shows the workspace's start page on every new tab; loaded by hand once per profile (`edge://extensions` > Load unpacked) |
 | `dg-device` | Install the apps, tools and settings this device's manifest wants and it lacks (roles + workspaces); never removes. `-Upgrade` also upgrades manifest items with a newer version, `-Export <file>` writes a WinGet Configuration file, `-WhatIf` shows the plan: [docs/DeviceManifest.md](docs/DeviceManifest.md) |
 | `dg-device-roles <role>` | Choose this device's roles from `devices.json` (`base` is implied) |
 | `dg-health` | Would anything be lost if this device were reformatted today? Repositories, known folders, loose data, encryption, recovery confirmations; a `Ready to reformat` verdict. Also upkeep: updates, restarts, disk, Defender, firewall, stability, Temp, startup, battery. `-Elevated` adds BitLocker detail, TPM, Secure Boot, SSD wear and shadow copies in one admin prompt. `-Record` saves a snapshot for `dg-map`: [docs/DeviceHealth.md](docs/DeviceHealth.md) |
@@ -91,7 +92,7 @@ modules/DeviceGuider.Core        locations, JSON, device profile, link-aware pat
 modules/DeviceGuider.Workspaces  workspace registry, navigation, ws-status/ws-doctor
 modules/DeviceGuider.Context     workspace definitions, contexts (ws-<id>, ws-leave), login checks
 modules/DeviceGuider.Claude      launchers, identity contracts, provisioned settings, legacy retirement
-modules/DeviceGuider.Browser     Edge profile per workspace: edge-<ws>, dg-edge-provision, dg-edge-adopt
+modules/DeviceGuider.Browser     Edge profile per workspace: edge-<ws>, dg-edge-provision, dg-edge-adopt, dg-edge-newtab
 modules/DeviceGuider.Device      Device manifest: dg-device, dg-device-roles
 modules/DeviceGuider.Health      Device health: dg-health, dg-health-config
 modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid and local HTML page

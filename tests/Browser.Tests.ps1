@@ -153,6 +153,67 @@ Describe 'Edge profiles per workspace' {
         (Get-Rows | Where-Object Service -eq 'Edge extensions').State | Should -Be 'OK'
         (Get-DGWorkspaceMap -SkipIdentity | Where-Object Service -eq 'Edge profile').Workspace | Should -Be 'acme'
     }
+    It 'builds a new tab extension from the start page, and plans under -WhatIf' {
+        Set-EdgeLocalState @{ 'DG-acme' = @{ name = 'Acme Corp'; user_name = '' } }
+        $w = Get-DGEdgeWorkspace -Workspace acme
+        (Invoke-DGEdgeNewTab acme -WhatIf).Action | Should -Be 'WouldCreate'
+        Test-Path $w.NewTab | Should -BeFalse
+        $r = Invoke-DGEdgeNewTab acme
+        $r.Action | Should -Be 'Created'
+        $r.Loaded | Should -Be 'No'
+        $r.Next | Should -BeLike "*Load unpacked > $($w.NewTab)"
+        $m = Get-Content (Join-Path $w.NewTab 'manifest.json') -Raw | ConvertFrom-Json
+        $m.manifest_version | Should -Be 3
+        $m.chrome_url_overrides.newtab | Should -Be 'newtab.html'
+        Get-Content (Join-Path $w.NewTab 'newtab.html') -Raw | Should -Be (Get-Content $w.StartPage -Raw)
+        Get-Content (Join-Path $w.NewTab 'newtab.html') -Raw | Should -Not -Match '<script'
+        (Invoke-DGEdgeNewTab acme).Action | Should -Be 'InSync'
+        { Invoke-DGEdgeNewTab globex } | Should -Throw "*no 'browser' section*"
+    }
+    It 'opens edge://extensions only in a profile that has not loaded it' {
+        Set-EdgeLocalState @{ 'DG-acme' = @{ name = 'Acme Corp'; user_name = '' } }
+        Invoke-DGEdgeNewTab acme -Open | Out-Null
+        $launched.Arguments | Should -Be @('--profile-directory="DG-acme"', '"edge://extensions/"')
+    }
+    It 'reports the new tab: not built, not loaded, loaded, turned off, out of date' {
+        Set-EdgeLocalState @{ 'DG-acme' = @{ name = 'Acme Corp'; user_name = '' } }
+        $w = Get-DGEdgeWorkspace -Workspace acme
+        Get-Rows | Where-Object Service -eq 'Edge new tab' | Should -BeNullOrEmpty
+        Invoke-DGEdgeNewTab acme | Out-Null
+        $r = Get-Rows | Where-Object Service -eq 'Edge new tab'
+        $r.State | Should -Be 'Warn'; $r.Summary | Should -Be 'built, not loaded'
+        $sp = Join-Path $w.ProfilePath 'Secure Preferences'
+        $write = { param($reasons) $e = @{ path = $w.NewTab; location = 4 }; if ($null -ne $reasons) { $e.disable_reasons = $reasons }
+            @{ extensions = @{ settings = @{ abcdefghijklmnopabcdefghijklmnop = $e; ponmlkjihgfedcbaponmlkjihgfedcba = @{ path = 'C:\elsewhere'; location = 1 } } } } | ConvertTo-Json -Depth 6 | Set-Content $sp -Encoding utf8 }
+        & $write $null
+        $r = Get-Rows | Where-Object Service -eq 'Edge new tab'
+        $r.State | Should -Be 'OK'
+        (Invoke-DGEdgeNewTab acme).Loaded | Should -Be 'Yes'
+        & $write @(1)
+        (Get-Rows | Where-Object Service -eq 'Edge new tab').Summary | Should -Be 'turned off'
+        & $write $null
+        $p = Join-Path $sb.ConfigRoot 'workspaces\acme.json'
+        $d = Get-Content $p -Raw | ConvertFrom-Json
+        $d.browser.links = @(@{ name = 'New link'; url = 'https://new.example/' })
+        $d | ConvertTo-Json -Depth 10 | Set-Content $p -Encoding utf8
+        $r = Get-Rows | Where-Object Service -eq 'Edge new tab'
+        $r.Summary | Should -Be 'out of date'; $r.Remedy | Should -Be 'dg-edge-newtab acme'
+        # dg-edge-provision keeps a built extension in step.
+        Invoke-DGEdgeProvision -Workspace acme | Out-Null
+        (Get-Rows | Where-Object Service -eq 'Edge new tab').State | Should -Be 'OK'
+        Get-Content (Join-Path $w.NewTab 'newtab.html') -Raw | Should -Match 'new\.example'
+    }
+    It 'points at an older copy loaded from another folder' {
+        Set-EdgeLocalState @{ 'DG-acme' = @{ name = 'Acme Corp'; user_name = '' } }
+        $old = Join-Path $sb.Root 'proto'; New-Item -ItemType Directory $old | Out-Null
+        '{"name":"DeviceGuider new tab (acme)","manifest_version":3}' | Set-Content (Join-Path $old 'manifest.json')
+        $w = Get-DGEdgeWorkspace -Workspace acme
+        @{ extensions = @{ settings = @{ abcdefghijklmnopabcdefghijklmnop = @{ path = $old; location = 4 } } } } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $w.ProfilePath 'Secure Preferences') -Encoding utf8
+        $r = Invoke-DGEdgeNewTab acme
+        $r.Loaded | Should -Be 'No'
+        $r.Next | Should -BeLike "*remove the older copy loaded from $old"
+        (Get-Rows | Where-Object Service -eq 'Edge new tab').Detail | Should -BeLike "*older copy is loaded from $old"
+    }
     It 'flags a profile whose name in Edge differs from the definition' {
         Set-EdgeLocalState @{ 'Default' = @{ name = 'Profile 1'; user_name = '' } }
         Set-DGEdgeAdoption acme Default

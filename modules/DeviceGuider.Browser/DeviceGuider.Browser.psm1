@@ -9,6 +9,8 @@
     - edge-<ws> [url ...]  opens the workspace's profile (its start page when no url is given)
     - dg-edge-provision    creates missing profiles (named), start pages and Start menu shortcuts
     - dg-edge-adopt        assigns an existing profile (for example 'Default') to a workspace
+    - dg-edge-newtab       builds a small extension that makes the start page each new tab (loaded
+                           by hand, once per profile, with Load unpacked)
     Which profile belongs to which workspace is device state (%LOCALAPPDATA%\DeviceGuider\browser);
     a workspace without an assignment uses the profile folder 'DG-<id>'.
 
@@ -125,6 +127,7 @@ function Get-DGEdgeWorkspace {
             Name = $(if ($p -and $p.Name) { $p.Name } else { '' }); SignedIn = [bool]($p -and $p.SignedIn)
             Extensions = @($ext)
             StartPage = [System.IO.Path]::Join((Get-DGInstallRoot), 'browser', "start-$($d.Workspace).html")
+            NewTab = [System.IO.Path]::Join((Get-DGInstallRoot), 'browser', "newtab-$($d.Workspace)")
         }
     }
 }
@@ -144,9 +147,9 @@ function Get-DGEdgeStartLink {
     foreach ($l in $d.Browser.Links) { $l }
 }
 
-function Write-DGEdgeStartPage {
-    <# Writes the workspace's start page (local file: it holds directory and account ids). Returns its path. #>
-    [CmdletBinding(SupportsShouldProcess)] param([Parameter(Mandatory)]$EdgeWorkspace)
+function Get-DGEdgeStartPageHtml {
+    <# The workspace's start page, as HTML (no scripts: it is also the new tab page, where Edge allows none inline). #>
+    [CmdletBinding()] param([Parameter(Mandatory)]$EdgeWorkspace)
     $w = $EdgeWorkspace
     $enc = { param($s) [System.Net.WebUtility]::HtmlEncode([string]$s) }
     $ws = Get-DGWorkspace | Where-Object Id -eq $w.Workspace | Select-Object -First 1
@@ -166,6 +169,14 @@ ul{list-style:none;padding:0;display:grid;gap:.6rem}a{display:block;background:v
 $items
 </ul></body></html>
 "@
+    return $html
+}
+
+function Write-DGEdgeStartPage {
+    <# Writes the workspace's start page (local file: it holds directory and account ids). Returns its path. #>
+    [CmdletBinding(SupportsShouldProcess)] param([Parameter(Mandatory)]$EdgeWorkspace)
+    $w = $EdgeWorkspace
+    $html = Get-DGEdgeStartPageHtml -EdgeWorkspace $w
     if ($PSCmdlet.ShouldProcess($w.StartPage, 'Write workspace start page')) {
         New-Item -ItemType Directory -Path (Split-Path -Parent $w.StartPage) -Force | Out-Null
         $current = if (Test-Path -LiteralPath $w.StartPage) { [System.IO.File]::ReadAllText($w.StartPage) } else { $null }
@@ -332,6 +343,8 @@ function Invoke-DGEdgeProvision {
         if (-not $w.Exists) { New-DGEdgeProfileFolder -EdgeWorkspace $w -WhatIf:$WhatIfPreference; $action = 'Created' }
         $page = Write-DGEdgeStartPage -EdgeWorkspace $w -WhatIf:$WhatIfPreference
         $lnk = Set-DGEdgeShortcut -EdgeWorkspace $w -Executable $exe -WhatIf:$WhatIfPreference
+        # A new tab extension already built is kept in step with the start page; none is built here.
+        if (Test-Path -LiteralPath (Join-Path $w.NewTab 'manifest.json') -PathType Leaf) { Write-DGEdgeNewTab -EdgeWorkspace $w -WhatIf:$WhatIfPreference | Out-Null }
         [pscustomobject]@{ Workspace = $w.Workspace; Profile = "$($w.ProfileDirectory) ($(if ($w.Name) { $w.Name } else { $w.WantedName }))"; Action = $(if ($WhatIfPreference -and $action -eq 'Created') { 'WouldCreate' } else { $action }); StartPage = $page; Shortcut = $lnk }
     }
 }
@@ -358,6 +371,129 @@ function Set-DGEdgeAdoption {
         Write-DGJson -Path (Get-DGEdgeAssignmentPath) -InputObject ([ordered]@{ schemaVersion = 1; profiles = $sorted })
     }
 }
+
+#endregion
+
+#region New tab page
+
+function Get-DGEdgeLoadedExtension {
+    <#
+        Extensions a profile loaded from a folder (Edge's 'Load unpacked'): Id, Path, Enabled.
+        Reads only the id, folder and disable reasons of each entry in the profile's preference files.
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$ProfilePath)
+    $seen = @{}
+    foreach ($f in 'Secure Preferences', 'Preferences') {
+        $p = Join-Path $ProfilePath $f
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+        $j = $null; try { $j = Get-Content -LiteralPath $p -Raw -Encoding utf8 | ConvertFrom-Json -Depth 100 -AsHashtable } catch { continue }
+        $settings = if ($j -and $j['extensions'] -is [System.Collections.IDictionary]) { $j['extensions']['settings'] } else { $null }
+        if ($settings -isnot [System.Collections.IDictionary]) { continue }
+        foreach ($id in $settings.Keys) {
+            $e = $settings[$id]
+            if ($seen.ContainsKey($id) -or $e -isnot [System.Collections.IDictionary] -or -not $e['path'] -or $e['location'] -ne 4) { continue }
+            $seen[$id] = $true
+            $reasons = $e['disable_reasons']
+            $disabled = ($reasons -is [System.Collections.IEnumerable] -and $reasons -isnot [string] -and @($reasons).Count) -or ($reasons -is [ValueType] -and [long]$reasons -ne 0)
+            [pscustomobject]@{ Id = $id; Path = [string]$e['path']; Enabled = -not $disabled }
+        }
+    }
+}
+
+function Get-DGEdgeNewTabContent {
+    <# manifest.json and newtab.html for a workspace's new tab extension (the start page, bundled: Edge accepts no remote new tab). #>
+    [CmdletBinding()] param([Parameter(Mandatory)]$EdgeWorkspace, [Parameter(Mandatory)][AllowEmptyString()][string]$StartPageHtml)
+    $w = $EdgeWorkspace
+    $manifest = [ordered]@{
+        manifest_version     = 3
+        name                 = "DeviceGuider new tab: $($w.WantedName)"
+        version              = '1.0'
+        description          = "Shows the DeviceGuider start page of the '$($w.Workspace)' workspace on every new tab. Built by dg-edge-newtab."
+        chrome_url_overrides = [ordered]@{ newtab = 'newtab.html' }
+    }
+    [ordered]@{ 'manifest.json' = ($manifest | ConvertTo-Json -Depth 5); 'newtab.html' = $StartPageHtml }
+}
+
+function Get-DGEdgeNewTabState {
+    <#
+        A workspace's new tab extension: Built (its folder is there), Current (matches the start page
+        the definition makes now), Loaded/Enabled (in the workspace's profile, from that folder),
+        LoadedElsewhere (folders of other DeviceGuider new tab extensions this profile loaded).
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)]$EdgeWorkspace)
+    $w = $EdgeWorkspace
+    $built = Test-Path -LiteralPath (Join-Path $w.NewTab 'manifest.json') -PathType Leaf
+    $current = $false
+    if ($built) {
+        $want = Get-DGEdgeNewTabContent -EdgeWorkspace $w -StartPageHtml (Get-DGEdgeStartPageHtml -EdgeWorkspace $w)
+        $current = $true
+        foreach ($k in $want.Keys) {
+            $p = Join-Path $w.NewTab $k
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf) -or [System.IO.File]::ReadAllText($p) -ne $want[$k]) { $current = $false }
+        }
+    }
+    $loaded = @(); $elsewhere = @()
+    if ($w.Exists) {
+        foreach ($e in @(Get-DGEdgeLoadedExtension -ProfilePath $w.ProfilePath)) {
+            if (Test-DGSamePath $e.Path $w.NewTab) { $loaded += $e; continue }
+            $m = Join-Path $e.Path 'manifest.json'
+            $name = ''; try { if (Test-Path -LiteralPath $m -PathType Leaf) { $name = [string](Get-DGDefinitionProp (Get-Content -LiteralPath $m -Raw | ConvertFrom-Json) 'name') } } catch { }
+            if ($name -like 'DeviceGuider new tab*') { $elsewhere += $e.Path }
+        }
+    }
+    [pscustomobject]@{
+        Built = $built; Current = $current; Loaded = [bool]$loaded
+        Enabled = [bool]($loaded | Where-Object Enabled); LoadedElsewhere = $elsewhere
+    }
+}
+
+function Write-DGEdgeNewTab {
+    <# Writes a workspace's new tab extension folder from its start page. Returns Created, Updated or InSync. #>
+    [CmdletBinding(SupportsShouldProcess)] param([Parameter(Mandatory)]$EdgeWorkspace)
+    $w = $EdgeWorkspace
+    $want = Get-DGEdgeNewTabContent -EdgeWorkspace $w -StartPageHtml (Get-DGEdgeStartPageHtml -EdgeWorkspace $w)
+    $existed = Test-Path -LiteralPath $w.NewTab
+    $changed = @($want.Keys | Where-Object { $p = Join-Path $w.NewTab $_; -not (Test-Path -LiteralPath $p -PathType Leaf) -or [System.IO.File]::ReadAllText($p) -ne $want[$_] })
+    if (-not $changed) { return 'InSync' }
+    if ($PSCmdlet.ShouldProcess($w.NewTab, 'Write Edge new tab extension')) {
+        New-Item -ItemType Directory -Path $w.NewTab -Force | Out-Null
+        foreach ($k in $changed) { [System.IO.File]::WriteAllText((Join-Path $w.NewTab $k), $want[$k], [System.Text.UTF8Encoding]::new($false)) }
+    }
+    if ($existed) { 'Updated' } else { 'Created' }
+}
+
+function Invoke-DGEdgeNewTab {
+    <#
+        dg-edge-newtab [workspace] [-Open]: builds, for each workspace with a 'browser' section, a small
+        Edge extension (device-local, %LOCALAPPDATA%\DeviceGuider\browser\newtab-<ws>) whose new tab
+        page is the workspace's start page, and reports whether its profile has loaded it. Edge only
+        accepts it by hand, once per profile: edge://extensions > Developer mode > Load unpacked.
+        After that, rebuilding (here or by dg-edge-provision) is picked up when Edge restarts.
+        -Open opens edge://extensions in each profile that has not loaded it yet.
+    #>
+    [CmdletBinding(SupportsShouldProcess)] param([Parameter(Position = 0)][string]$Workspace, [switch]$Open)
+    $ews = @(Get-DGEdgeWorkspace -Workspace $Workspace)
+    if ($Workspace -and -not $ews) { throw "Workspace '$Workspace' has no 'browser' section in its definition (config/workspaces/$Workspace.json)." }
+    $exe = $null
+    if ($Open) { $exe = Get-DGEdgeExecutable; if (-not $exe) { throw 'Microsoft Edge was not found on this device.' } }
+    foreach ($w in $ews) {
+        Write-DGEdgeStartPage -EdgeWorkspace $w -WhatIf:$WhatIfPreference | Out-Null
+        $action = Write-DGEdgeNewTab -EdgeWorkspace $w -WhatIf:$WhatIfPreference
+        if ($WhatIfPreference) { $action = @{ Created = 'WouldCreate'; Updated = 'WouldUpdate'; InSync = 'InSync' }[$action] }
+        $s = Get-DGEdgeNewTabState -EdgeWorkspace $w
+        $next = if (-not $w.Exists) { "Profile not created yet: dg-edge-provision $($w.Workspace), then load the folder." }
+            elseif (-not $s.Loaded) { "In profile '$(if ($w.Name) { $w.Name } else { $w.WantedName })': edge://extensions > Developer mode > Load unpacked > $($w.NewTab)$(if ($s.LoadedElsewhere) { "; then remove the older copy loaded from $($s.LoadedElsewhere -join ', ')" })" }
+            elseif (-not $s.Enabled) { 'Loaded but turned off: switch it on in edge://extensions.' }
+            elseif ($action -eq 'Updated') { 'Restart Edge (or Reload it in edge://extensions) to show the new page.' }
+            else { '' }
+        if ($Open -and $w.Exists -and -not $s.Loaded -and -not $WhatIfPreference) {
+            Start-DGEdgeProcess -Executable $exe -ArgumentList (Get-DGEdgeArgument $w.ProfileDirectory @('edge://extensions/'))
+        }
+        [pscustomobject]@{ Workspace = $w.Workspace; Action = $action; Loaded = $(if ($s.Loaded) { if ($s.Enabled) { 'Yes' } else { 'Off' } } else { 'No' }); Folder = $w.NewTab; Next = $next }
+    }
+}
+
+Set-Alias -Name dg-edge-newtab -Value Invoke-DGEdgeNewTab
 
 function Initialize-DGEdgeCommands {
     <# edge-<ws> for every workspace with a 'browser' section. #>
@@ -399,6 +535,14 @@ function Test-DGEdgeWorkspace {
             & $row $w.Workspace 'Edge extensions' Missing "missing: $($missing.Name -join ', ')" "in profile '$name'" (($missing | ForEach-Object { "edge-$($w.Workspace) https://microsoftedge.microsoft.com/addons/detail/$($_.Id)" }) -join '; ')
         }
         elseif ($w.Extensions) { & $row $w.Workspace 'Edge extensions' OK ($w.Extensions.Name -join ', ') }
+        # The new tab page is optional: reported only once dg-edge-newtab has built it.
+        $t = Get-DGEdgeNewTabState -EdgeWorkspace $w
+        if ($t.Built) {
+            if (-not $t.Loaded) { & $row $w.Workspace 'Edge new tab' Warn 'built, not loaded' "in profile '$name'$(if ($t.LoadedElsewhere) { "; an older copy is loaded from $($t.LoadedElsewhere -join ', ')" })" "edge-$($w.Workspace) edge://extensions, then Developer mode > Load unpacked > $($w.NewTab)" }
+            elseif (-not $t.Enabled) { & $row $w.Workspace 'Edge new tab' Warn 'turned off' "in profile '$name'" "edge-$($w.Workspace) edge://extensions, then switch on 'DeviceGuider new tab'" }
+            elseif (-not $t.Current) { & $row $w.Workspace 'Edge new tab' Warn 'out of date' 'the start page changed since it was built' "dg-edge-newtab $($w.Workspace)" }
+            else { & $row $w.Workspace 'Edge new tab' OK 'start page' "loaded from $($w.NewTab)" }
+        }
     }
 }
 
@@ -413,4 +557,4 @@ Register-DGProvider -Name 'Browser' -Order 40 -Status {
 
 #endregion
 
-Export-ModuleMember -Function * -Alias dg-edge-provision, dg-edge-adopt
+Export-ModuleMember -Function * -Alias dg-edge-provision, dg-edge-adopt, dg-edge-newtab
