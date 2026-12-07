@@ -29,6 +29,9 @@ changes and `docs/Configuration.md` before touching what belongs to configuratio
 - Keep machine-readable launcher output clean: host-only messages (`Write-Host`) and only for
   interactive launches.
 - New capabilities follow the extension model in `docs/Architecture.md`.
+- Releasing a version: bump `VERSION`, add its entry at the top of `CHANGELOG.md` in the same
+  commit ("v0.N: ..."), then tag that commit `v<VERSION>` (annotated, message = the commit's
+  subject). Tags stay local until the operator pushes.
 - `tools/Inventory.ps1` is the exception to "PowerShell 7 only": it must stay standalone (no
   modules, runtime or configuration), read-only, offline by default, ASCII, and Windows
   PowerShell 5.1 compatible (`[System.IO.Path]::Combine`, not `Join`). It never reads secret

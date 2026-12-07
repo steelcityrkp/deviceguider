@@ -95,6 +95,24 @@ unpacked**, and pick the `newtab-<ws>` folder. Open a new tab to check. After th
   loaded and current, built but not loaded, turned off, or out of date. They read only the
   extensions' folders and on/off state from the profile's preference files.
 
+## Command-line sign-ins open in the workspace's profile
+
+A CLI login (`claude auth login`, `az login`, `basecamp profile create`) opens its sign-in page
+through Windows, which hands it to Edge's *last used* profile (unless Edge's "Default profile for
+external links" is set), whatever workspace you are in. DeviceGuider routes them instead:
+
+| Tool | How the sign-in reaches the workspace's profile |
+|---|---|
+| Claude Code (and other tools that honour `BROWSER`) | The workspace context (`ws-<id>`, `claude-<ws>`) sets `BROWSER` to Edge in the workspace's profile, so `claude-<ws> auth login` opens there by itself |
+| Azure CLI | Ignores `BROWSER` (it uses the Windows account dialog or opens a browser itself). `dg-map`/`dg-doctor` suggest a device-code login: `edge-<ws> https://microsoft.com/devicelogin; az login --tenant <id> --use-device-code`, then enter the printed code in that window |
+| Basecamp CLI | Ignores `BROWSER`. The suggested commands add `--device-code`, which prints the link instead of opening it: open it with `edge-<ws> '<link>'` (and paste back what the CLI asks for) |
+
+`BROWSER` is set only when the workspace has a `browser` section and its profile exists on this
+device (otherwise Edge would create an unnamed profile; run `dg-edge-provision`). Without it the
+variable is cleared and tools use the default browser. The context owns `BROWSER`: entering a
+workspace replaces a value you set yourself, and `ws-leave` clears it (`claude-<ws>` restores the
+shell's own value afterwards).
+
 ## Renaming a profile
 
 Edge renames profiles from its own settings (`edge-<ws> edge://settings/profiles`, then *Edit*).

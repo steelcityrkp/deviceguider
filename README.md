@@ -85,7 +85,8 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 ```text
 Install.ps1                 installer (Discover > Plan > Apply > Verify; -WhatIf, -Rollback, -Uninstall)
 Test.ps1                    Pester 5 test runner (sandboxed, mock claude.exe)
-VERSION                     engine version
+VERSION                     engine version (each version's commit is tagged v<version>)
+CHANGELOG.md                what changed in each version
 DeviceGuider.Profile.ps1    session loader, dot-sourced from the installed runtime by the profile block
 examples/config/            example configuration to copy into your own repository (also the test fixture)
 modules/DeviceGuider.Core        locations, JSON, device profile, link-aware paths, diagnostics registry

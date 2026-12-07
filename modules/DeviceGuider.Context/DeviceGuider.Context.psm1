@@ -16,8 +16,11 @@ Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Core\DeviceGuider.Core.p
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Workspaces\DeviceGuider.Workspaces.psm1')
 
 # Every variable a workspace context may set. Entering a context sets or clears all of them, so
-# contexts replace each other and never stack.
-$script:DGContextVariables = 'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE'
+# contexts replace each other and never stack. BROWSER (the browser that tools such as Claude Code
+# open for sign-ins) is resolved by another module through Register-DGContextVariable.
+$script:DGContextVariables = 'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE', 'BROWSER'
+$script:DGContextResolvers = [ordered]@{}
+$script:DGAzureDeviceLoginUrl = 'https://microsoft.com/devicelogin'
 $script:DGGuidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
 #region Workspace definitions
@@ -134,6 +137,17 @@ function Get-DGWorkspaceDefinition {
 
 function Get-DGContextVariableName { [CmdletBinding()] param() $script:DGContextVariables }
 
+function Register-DGContextVariable {
+    <#
+        Lets a provider module supply a context variable's value per workspace. -Resolver receives
+        the workspace id and returns the value, or $null to clear the variable. A resolver that fails
+        clears its variable: entering a context never fails because of it.
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][scriptblock]$Resolver)
+    if ($Name -notin $script:DGContextVariables) { $script:DGContextVariables = @($script:DGContextVariables) + $Name }
+    $script:DGContextResolvers[$Name] = $Resolver
+}
+
 function Get-DGWorkspaceContext {
     <#
         The environment for a workspace: every context variable, set for this workspace or $null
@@ -148,6 +162,11 @@ function Get-DGWorkspaceContext {
     $vars.DG_WORKSPACE = $Id
     if ($d -and $d.Azure) { $vars.AZURE_CONFIG_DIR = $d.Azure.ConfigDirectory }
     if ($d -and $d.Basecamp) { $vars.BASECAMP_PROFILE = $d.Basecamp.Profile }
+    foreach ($n in @($script:DGContextResolvers.Keys)) {
+        $v = $null
+        try { $v = & $script:DGContextResolvers[$n] $Id } catch { $v = $null }
+        $vars[$n] = if ([string]::IsNullOrEmpty([string]$v)) { $null } else { [string]$v }
+    }
     return $vars
 }
 
@@ -308,7 +327,10 @@ function Test-DGWorkspaceContext {
         if ($d.Azure) {
             $a = Get-DGAzureAccount -ConfigDirectory $d.Azure.ConfigDirectory
             $want = if ($d.Azure.TenantName) { $d.Azure.TenantName } elseif ($d.Azure.TenantId) { $d.Azure.TenantId } else { 'its directory' }
-            $login = "ws-$($w.Id); az login$(if ($d.Azure.TenantId) { " --tenant $($d.Azure.TenantId)" })"
+            # The Azure CLI opens its own browser (or the Windows account dialog) and ignores BROWSER, so
+            # a workspace with an Edge profile signs in with a device code approved in that profile.
+            $login = if ($d.Browser) { "ws-$($w.Id); edge-$($w.Id) $script:DGAzureDeviceLoginUrl; az login$(if ($d.Azure.TenantId) { " --tenant $($d.Azure.TenantId)" }) --use-device-code" }
+            else { "ws-$($w.Id); az login$(if ($d.Azure.TenantId) { " --tenant $($d.Azure.TenantId)" })" }
             if (-not $a.Available) { New-DGContextResult $w.Id 'Azure' Warn 'az not installed' $a.Detail 'Install the Azure CLI.' }
             elseif (-not $a.SignedIn) { New-DGContextResult $w.Id 'Azure' Missing 'not signed in' "$($a.Detail) ($($a.ConfigDirectory))" $login }
             elseif ($d.Azure.TenantId -and $a.TenantId -ne $d.Azure.TenantId) { New-DGContextResult $w.Id 'Azure' Mismatch "wrong directory" "signed in to tenant $($a.TenantId), expected $want ($($d.Azure.TenantId))" "ws-$($w.Id); az logout; $login" }
@@ -319,12 +341,16 @@ function Test-DGWorkspaceContext {
         if ($d.Basecamp) {
             $b = Get-DGBasecampAuth -ProfileName $d.Basecamp.Profile
             $name = if ($d.Basecamp.AccountName) { $d.Basecamp.AccountName } elseif ($d.Basecamp.AccountId) { "account $($d.Basecamp.AccountId)" } else { 'its account' }
-            $create = "basecamp profile create $($d.Basecamp.Profile)$(if ($d.Basecamp.AccountId) { " --account $($d.Basecamp.AccountId)" })"
+            # The Basecamp CLI ignores BROWSER: with an Edge profile, print the link (--device-code) and
+            # open it in that profile instead of the default browser.
+            $device = if ($d.Browser) { ' --device-code' } else { '' }
+            $openHint = if ($d.Browser) { "  # open the printed link with: edge-$($w.Id) '<link>'" } else { '' }
+            $create = "basecamp profile create $($d.Basecamp.Profile)$(if ($d.Basecamp.AccountId) { " --account $($d.Basecamp.AccountId)" })$device"
             # The context sets BASECAMP_PROFILE even before the profile exists (otherwise the CLI would fall
             # back to the shared default login), and the CLI refuses to create a profile that it names.
-            $createCleared = "Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; $create; ws-$($w.Id)"
+            $createCleared = "Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; $create; ws-$($w.Id)$openHint"
             if (-not $b.Available) { New-DGContextResult $w.Id 'Basecamp' Warn 'basecamp not installed' $b.Detail 'Install the Basecamp CLI.' }
-            elseif (-not $b.SignedIn) { New-DGContextResult $w.Id 'Basecamp' Missing $b.Detail "profile '$($d.Basecamp.Profile)' for $name" $(if ($b.Detail -match 'not set up') { $createCleared } else { "basecamp auth login -P $($d.Basecamp.Profile)" }) }
+            elseif (-not $b.SignedIn) { New-DGContextResult $w.Id 'Basecamp' Missing $b.Detail "profile '$($d.Basecamp.Profile)' for $name" $(if ($b.Detail -match 'not set up') { $createCleared } else { "basecamp auth login -P $($d.Basecamp.Profile)$device$openHint" }) }
             elseif ($d.Basecamp.AccountId -and $b.AccountId -ne $d.Basecamp.AccountId) { New-DGContextResult $w.Id 'Basecamp' Mismatch 'wrong account' "profile '$($d.Basecamp.Profile)' uses account $($b.AccountId), expected $name ($($d.Basecamp.AccountId))" "basecamp profile delete $($d.Basecamp.Profile); $createCleared" }
             elseif (-not $d.Basecamp.AccountId) { New-DGContextResult $w.Id 'Basecamp' Info "signed in: account $($b.AccountId)" 'account id is not recorded in the definition' "Add basecamp.accountId to $($d.Path)." }
             else { New-DGContextResult $w.Id 'Basecamp' OK "$name" "profile '$($d.Basecamp.Profile)', account $($b.AccountId)" }

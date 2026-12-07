@@ -338,6 +338,25 @@ function Open-DGEdgeWorkspace {
     Start-DGEdgeProcess -Executable $exe -ArgumentList (Get-DGEdgeArgument $w.ProfileDirectory $targets)
 }
 
+function Get-DGEdgeBrowserCommand {
+    <#
+        The BROWSER value for a workspace context: Edge in the workspace's own profile, as
+        '"<msedge.exe>" --profile-directory="<folder>"' (tools append the address). $null when the
+        workspace has no browser section, its profile does not exist yet (Edge would create an
+        unnamed one; run dg-edge-provision) or Edge is not installed: tools then use the default
+        browser. Claude Code honours BROWSER; the Azure and Basecamp CLIs do not (their login
+        remedies use device codes opened with edge-<ws> instead).
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Workspace)
+    $w = Get-DGEdgeWorkspace -Workspace $Workspace
+    if (-not $w -or -not $w.Exists) { return $null }
+    $exe = Get-DGEdgeExecutable
+    if (-not $exe) { return $null }
+    return "`"$exe`" --profile-directory=`"$($w.ProfileDirectory)`""
+}
+
+Register-DGContextVariable -Name 'BROWSER' -Resolver { param($Id) Get-DGEdgeBrowserCommand -Workspace $Id }
+
 function Invoke-DGEdgeProvision {
     <#
         dg-edge-provision: for every workspace with a 'browser' section, creates a missing profile

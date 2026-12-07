@@ -45,6 +45,7 @@ public static class MockClaude
             sb.Append(",\"workspace\":").Append(J(Environment.GetEnvironmentVariable("DG_WORKSPACE")));
             sb.Append(",\"azureConfigDir\":").Append(J(Environment.GetEnvironmentVariable("AZURE_CONFIG_DIR")));
             sb.Append(",\"basecampProfile\":").Append(J(Environment.GetEnvironmentVariable("BASECAMP_PROFILE")));
+            sb.Append(",\"browser\":").Append(J(Environment.GetEnvironmentVariable("BROWSER")));
             sb.Append(",\"stdin\":").Append(J(stdin));
             sb.Append(",\"stdoutType\":").Append(stdoutType);
             sb.Append("}\n");

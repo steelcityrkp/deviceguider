@@ -131,6 +131,11 @@ dg-claude-status                          # every environment: Valid
 dg-doctor
 ```
 
+When the workspace has an Edge profile (a `browser` section, created by `dg-edge-provision`),
+`claude-<ws> auth login` opens the sign-in page in that profile: the launcher's context sets
+`BROWSER` ([BrowserProfiles.md](BrowserProfiles.md#command-line-sign-ins-open-in-the-workspaces-profile)).
+Otherwise it opens in the default browser.
+
 If the browser is signed in to a different claude.ai account, the login can complete as the
 wrong identity. Enrollment and validation will catch that (`Mismatch`). Then run
 `claude-<ws> auth logout`, sign in to the right account in the browser (or use a private

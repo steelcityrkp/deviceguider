@@ -128,6 +128,33 @@ Describe 'Workspace contexts' {
         $inv.basecampProfile | Should -Be 'acme'
         $inv.configDir | Should -Be $sb.ClaudeDirs.acme
     }
+    It 'sets BROWSER to Edge in the workspace profile once that profile exists, otherwise clears it' {
+        # acme has a browser section; its profile folder (DG-acme) does not exist yet.
+        (Get-DGWorkspaceContext -Id acme).BROWSER | Should -BeNullOrEmpty
+        New-Item -ItemType Directory (Join-Path $sb.EdgeData 'DG-acme') | Out-Null
+        $expected = "`"$($sb.Mock)`" --profile-directory=`"DG-acme`""
+        (Get-DGWorkspaceContext -Id acme).BROWSER | Should -Be $expected
+        (Get-DGWorkspaceContext -Id home).BROWSER | Should -BeNullOrEmpty
+        ws-acme
+        $env:BROWSER | Should -Be $expected
+        ws-home
+        Test-Path Env:BROWSER | Should -BeFalse
+        ws-acme
+        ws-leave
+        Test-Path Env:BROWSER | Should -BeFalse
+    }
+    It 'passes BROWSER to Claude for sign-ins (auth login) and restores the shell afterwards' {
+        New-Item -ItemType Directory (Join-Path $sb.EdgeData 'DG-acme') | Out-Null
+        $env:BROWSER = 'my-own-browser'
+        claude-acme auth login | Out-Null
+        $inv = (Get-MockInvocation $sb | Where-Object { $_.args[0] -eq 'auth' -and $_.args[1] -eq 'login' })[0]
+        $inv.browser | Should -Be "`"$($sb.Mock)`" --profile-directory=`"DG-acme`""
+        $env:BROWSER | Should -Be 'my-own-browser'
+    }
+    It 'never fails to enter a context because the BROWSER resolver fails' {
+        Mock -ModuleName DeviceGuider.Browser Get-DGEdgeWorkspace { throw 'Local State is unreadable' }
+        (Get-DGWorkspaceContext -Id acme).BROWSER | Should -BeNullOrEmpty
+    }
     It 'makes plain claude mean the active workspace when the legacy gate is on' {
         Add-TestIdentity -Workspace home -OrgId $HomeOrg
         Set-MockIdentity -ConfigDirectory $sb.ClaudeDirs.home -OrgId $HomeOrg
@@ -148,8 +175,12 @@ Describe 'Login checks and dg-map' {
         $r = @(Test-DGWorkspaceContext)
         $az = $r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Azure' }
         $az.State | Should -Be 'Missing'
-        $az.Remedy | Should -BeLike '*ws-acme; az login --tenant 00000000-0000-0000-0000-00000000aaaa*'
-        ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Basecamp' }).Remedy | Should -Be 'Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; basecamp profile create acme --account 1000001; ws-acme'
+        # acme has an Edge profile: device-code logins, approved in that profile (the CLIs ignore BROWSER).
+        $az.Remedy | Should -Be 'ws-acme; edge-acme https://microsoft.com/devicelogin; az login --tenant 00000000-0000-0000-0000-00000000aaaa --use-device-code'
+        ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'Basecamp' }).Remedy | Should -Be "Remove-Item Env:BASECAMP_PROFILE -ErrorAction Ignore; basecamp profile create acme --account 1000001 --device-code; ws-acme  # open the printed link with: edge-acme '<link>'"
+        # globex has no browser section: the plain browser login, unchanged.
+        $gx = $r | Where-Object { $_.Workspace -eq 'globex' -and $_.Service -eq 'Azure' }
+        if ($gx -and $gx.State -eq 'Missing') { $gx.Remedy | Should -Not -Match 'device-code|edge-' }
         ($r | Where-Object { $_.Workspace -eq 'acme' -and $_.Service -eq 'GitHub' }).State | Should -Be 'OK'
         ($r | Where-Object { $_.Workspace -eq 'globex' -and $_.Service -eq 'GitHub' }).State | Should -Be 'Missing'
     }

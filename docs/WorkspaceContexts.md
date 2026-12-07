@@ -67,6 +67,7 @@ workspace's own store:
 | `CLAUDE_CONFIG_DIR` | `claude.json` | Claude Code login and settings (launchers only) |
 | `AZURE_CONFIG_DIR` | `azure` section | Azure CLI login, default subscription and extensions |
 | `BASECAMP_PROFILE` | `basecamp` section | Basecamp CLI profile (its own OAuth credentials) |
+| `BROWSER` | `browser` section, once its Edge profile exists | the browser that tools honouring `BROWSER` (Claude Code) open for sign-ins: Edge in the workspace's profile ([BrowserProfiles.md](BrowserProfiles.md#command-line-sign-ins-open-in-the-workspaces-profile)) |
 
 Entering a context sets all of them, clearing any the workspace does not use, so contexts
 replace each other and never stack.
@@ -121,11 +122,12 @@ Close sessions that use the tool first (their logins change underneath them).
 
 ```powershell
 ws-acme                                           # switch this shell
-az login --tenant <tenantId>                      # Azure CLI, into ~/.azure-acme
+edge-acme https://microsoft.com/devicelogin       # the device-code page, in acme's Edge profile
+az login --tenant <tenantId> --use-device-code    # Azure CLI, into ~/.azure-acme: enter the printed code there
 az account set --subscription <subscriptionId>
 az extension add --name <extension>               # each extension the workspace uses
 Remove-Item Env:BASECAMP_PROFILE                  # see below
-basecamp profile create acme --account <accountId>   # Basecamp CLI profile with its own login
+basecamp profile create acme --account <accountId> --device-code   # prints the link: edge-acme '<link>'
 ws-acme                                           # sets BASECAMP_PROFILE again
 dg-map                                            # acme: ✔
 ```
