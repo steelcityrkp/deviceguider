@@ -56,8 +56,9 @@ A workspace definition adds `"device": { "items": [ ... ] }` with the same item 
 | `npm` | global npm package | `npm ls -g` | `npm install -g` |
 | `dotnettool` | .NET global tool package id | `dotnet tool list -g` | `dotnet tool install -g` |
 | `command` | program name on PATH | `Get-Command` | its `installCommand` (PowerShell), if given |
-| `windows` | `longPaths`, `developerMode` (true/false), `executionPolicy` (current user) | the setting's value | registry or `Set-ExecutionPolicy` |
+| `windows` | `longPaths`, `developerMode` (true/false), `executionPolicy` (current user), `profileFolderName` (a name; check-only) | the setting's value | registry or `Set-ExecutionPolicy`; `profileFolderName` never (see below) |
 | `git` | git config key | `git config --global` equals `value` | `git config --global` |
+| `onedrive` | `personal` or `business` (`folder`: the account's full OneDrive folder path; `business` needs `tenantId`, which a workspace definition's item takes from its `azure.tenantId`) | the signed-in account syncs to `folder` | `business`: the OneDrive `DefaultRootDir` policy, before sign-in; `personal`: check-only (see below) |
 
 Common fields:
 - `name`: a display name.
@@ -83,6 +84,47 @@ would any script you run.
 - **Never removes:** software not in the manifest is left alone. Plain `dg-device` never
   upgrades either.
 - **Failures:** a failed install is reported and the run continues. Re-run `dg-device` to retry.
+
+## The profile folder and OneDrive folders
+
+Both are decided once, when an account is first set up. DeviceGuider checks them on every run
+and sets what Windows lets it set beforehand.
+
+**Profile folder (`profileFolderName`).** Windows names `C:\Users\<name>` when the account is
+created. If you sign in with a Microsoft account during setup, the name comes from the email
+address. A profile folder can't be renamed safely afterwards, so this item is check-only. Use it
+with `tools/New-SetupAnswerFile.ps1`, which writes an `autounattend.xml` for the install USB:
+
+```powershell
+.\tools\New-SetupAnswerFile.ps1 -UserName Me -ComputerName HOME-DESKTOP -OutputPath E:\
+```
+
+With that file, setup creates a local administrator account with that name, signs it in once,
+and skips the Microsoft account screens. Language, edition and the disk you install on stay
+interactive, so a data drive is never touched by the file. Then link the Microsoft account
+(Settings > Accounts > Your info > *Sign in with a Microsoft account instead*). The folder keeps
+its name. The script is standalone and runs in Windows PowerShell 5.1. Remove the file from the
+USB afterwards.
+
+**OneDrive folders (`onedrive`).** Each OneDrive account chooses its folder's location when it
+first signs in on a device. A folder that is already there, for example on a data drive you
+didn't format, is reused if you choose it ("Use this location"), and OneDrive then reconciles it
+with the cloud instead of downloading everything again.
+
+- `business` (work or school): `dg-device` sets the OneDrive policy
+  `HKLM\SOFTWARE\Policies\Microsoft\OneDrive\DefaultRootDir`, `<tenantId>` = the folder's parent,
+  in its elevated step. When the account then signs in, OneDrive puts its folder there.
+- `personal`: OneDrive has no location policy for personal accounts, so the item is check-only.
+  It shows the location to choose in OneDrive setup (*Change location*).
+- Once an account is signed in, the item is **Present** when it syncs to `folder`. If it syncs
+  somewhere else, the item reports where, and how to move it (*Unlink this PC*, then sign in
+  again and choose the location). DeviceGuider never moves a OneDrive folder itself.
+- A `folder` on a drive the device doesn't have is reported, never created. Give such items a
+  role (for example `"roles": ["datadrive"]`), so only the devices with that drive check them.
+
+Re-running is safe. The policy is written once and then reported as set, and the checks only
+read. Known folders (Desktop, Documents, Pictures) follow the OneDrive folder through OneDrive's
+own folder backup. `dg-health` reports where they point.
 
 ## The drop list
 

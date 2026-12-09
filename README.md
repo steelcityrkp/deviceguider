@@ -72,12 +72,17 @@ configuration produces `ws-home`, `claude-acme`, and so on).
 | `dg-device` | Install the apps, tools and settings this device's manifest wants and it lacks (roles + workspaces); never removes. `-Upgrade` also upgrades manifest items with a newer version, `-Export <file>` writes a WinGet Configuration file, `-WhatIf` shows the plan: [docs/DeviceManifest.md](docs/DeviceManifest.md) |
 | `dg-device-roles <role>` | Choose this device's roles from `devices.json` (`base` is implied) |
 | `dg-health` | Would anything be lost if this device were reformatted today? Repositories, known folders, loose data, encryption, recovery confirmations; a `Ready to reformat` verdict. Also upkeep: updates, restarts, disk, Defender, firewall, stability, Temp, startup, battery. `-Elevated` adds BitLocker detail, TPM, Secure Boot, SSD wear and shadow copies in one admin prompt. `-Record` saves a snapshot for `dg-map`: [docs/DeviceHealth.md](docs/DeviceHealth.md) |
+| `dg-ws-repos [ws]` | Clone the repositories the workspace definitions list and this device lacks; never changes an existing checkout. `-Pull` fast-forwards clean ones, `-Discover <ws>` writes the list from what is here: [docs/WorkspaceSync.md](docs/WorkspaceSync.md) |
+| `dg-ws-files [ws]` | Keep workspace files outside any repository (a workspace's root `CLAUDE.md`) in step with the configuration's assets; never overwrites an edit made here. `-Capture` copies such an edit into the configuration checkout to commit |
+| `dg-ws-identity` | The commit email for each workspace's repositories, from the definition's `git` section (`-Apply`) or set on one device (`<ws> -Email <address>`); applied by folder with `includeIf` |
+| `dg-sync` | Catch this device up: pull engine and configuration, test, install, then `dg-ws-repos`, `dg-ws-files` and the identities. `-Repositories` also pulls every declared repository |
 | `dg-health-config` | This device's health choices (which workspaces' repositories to check, folders to ignore) |
 | `dg-claude-status` | Each Claude environment's identity state |
 | `dg-claude-enroll <ws>` | Verify and record a workspace's Claude identity contract |
 | `dg-claude-provision` | Apply the configuration's `provision` settings (for example a shared status line) to each Claude environment's `settings.json`. `-WhatIf` shows the plan, `-Workspace <ws>` limits it, `-Force` overwrites values changed by hand (a backup is kept) |
 | `tools\Inventory.ps1` | Standalone, read-only device inventory (hardware, drivers, Windows, software, dev tools, storage, data locations, sync clients, credential-store presence). Runs without DeviceGuider installed, in Windows PowerShell 5.1 or 7: [docs/Inventory.md](docs/Inventory.md) |
-| `tools\Bootstrap.ps1` | Sets up a freshly installed device, or updates an existing one: PowerShell 7, Git and Claude Code, the engine and configuration clones, `Install.ps1`, then `dg-device`. Safe to re-run: [docs/DeviceOnboarding.md](docs/DeviceOnboarding.md#new-device-bootstrap) |
+| `tools\Bootstrap.ps1` | Sets up a freshly installed device, or updates an existing one: PowerShell 7, Git and Claude Code, the engine and configuration clones, `Install.ps1`, `dg-device`, then the workspace repositories and files. Safe to re-run: [docs/DeviceOnboarding.md](docs/DeviceOnboarding.md#new-device-bootstrap) |
+| `tools\New-SetupAnswerFile.ps1 -UserName <name> -OutputPath <usb>` | Writes an `autounattend.xml` for a Windows install USB: setup creates a local account with that name (so the profile folder `C:\Users\<name>`), then you link the Microsoft account. Disk choice stays interactive. Standalone, Windows PowerShell 5.1: [docs/DeviceManifest.md](docs/DeviceManifest.md#the-profile-folder-and-onedrive-folders) |
 | `operations\claude\RetireLegacy.ps1 -Action ...` | Audit / Archive / Gate / Ungate / Purge / Restore the legacy `~/.claude` environment. Runbook: [docs/LegacyRetirement.md](docs/LegacyRetirement.md) |
 
 ## Repository layout
@@ -100,6 +105,7 @@ modules/DeviceGuider.Map         dg-map: workspaces x services, terminal grid an
 operations/claude/RetireLegacy.ps1  explicit legacy retirement operation
 tools/Inventory.ps1         standalone device inventory (no runtime dependency; Windows PowerShell 5.1+)
 tools/Bootstrap.ps1         new-device setup: prerequisites, clones, Install.ps1, dg-device (Windows PowerShell 5.1+)
+tools/New-SetupAnswerFile.ps1  Windows setup answer file: local account, chosen profile folder name (Windows PowerShell 5.1+)
 tests/                      Pester tests + mock Claude executable source
 docs/                       Architecture, Configuration, DeviceOnboarding, ClaudeEnvironments, WorkspaceContexts, BrowserProfiles, DeviceManifest, DeviceHealth, LegacyRetirement, Inventory
 ```

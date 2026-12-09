@@ -30,6 +30,26 @@ function Get-DGDefinitionProp($Object, [string]$Name) {
     return $null
 }
 
+# Repository addresses git can clone: https/http, ssh, file, or scp-like user@host:path.
+$script:DGRepoUrlPattern = '^((https?|ssh|file)://\S+|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:\S+)$'
+
+function Get-DGRepositoryFolderName {
+    <# The folder git clone would choose: the address's last segment without '.git'. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Url)
+    $leaf = ($Url.TrimEnd('/', '\') -split '[/\\:]')[-1]
+    if ($leaf.EndsWith('.git', [StringComparison]::OrdinalIgnoreCase)) { $leaf = $leaf.Substring(0, $leaf.Length - 4) }
+    return $leaf
+}
+
+function Test-DGRelativeDefinitionPath([string]$Path, [string]$What) {
+    <# A path below a folder: relative, no '..', no characters Windows refuses. Returns it with backslashes. #>
+    $p = $Path.Trim() -replace '/', '\'
+    if (-not $p -or [System.IO.Path]::IsPathRooted($p) -or $p -match '(^|\\)\.\.?(\\|$)' -or $p.IndexOfAny([System.IO.Path]::GetInvalidPathChars()) -ge 0 -or $p -match '[:*?"<>|]') {
+        throw "$What '$Path' must be a relative path inside the folder (no drive, no '..')."
+    }
+    return $p.TrimEnd('\')
+}
+
 function Get-DGWorkspaceDefinition {
     <#
         Loads and validates config/workspaces/<id>.json (optional, one per workspace).
@@ -49,9 +69,46 @@ function Get-DGWorkspaceDefinition {
         if ($ws -ne $f.BaseName) { throw "${what}: 'workspace' must be '$($f.BaseName)' (the file name)." }
         if ($ws -notin $wsIds) { throw "${what}: workspace '$ws' is not in workspaces.json." }
         foreach ($p in $j.PSObject.Properties.Name) {
-            if ($p -notin 'schemaVersion', 'workspace', 'description', 'claude', 'azure', 'github', 'basecamp', 'browser', 'device') { throw "${what}: unknown section '$p'." }
+            if ($p -notin 'schemaVersion', 'workspace', 'description', 'claude', 'azure', 'github', 'basecamp', 'browser', 'device', 'repositories', 'files', 'git') { throw "${what}: unknown section '$p'." }
         }
-        $claude = $null; $azure = $null; $github = $null; $basecamp = $null; $browser = $null; $device = $null
+        $claude = $null; $azure = $null; $github = $null; $basecamp = $null; $browser = $null; $device = $null; $repos = @(); $files = @(); $git = $null
+        if ($null -ne ($rl = Get-DGDefinitionProp $j 'repositories')) {
+            $seen = @{}
+            $repos = @(foreach ($r in @($rl | Where-Object { $null -ne $_ })) {
+                    foreach ($p in @($r.PSObject.Properties | ForEach-Object { $_.Name })) { if ($p -notin 'url', 'directory', 'description') { throw "${what}: unknown repository setting '$p'." } }
+                    $url = [string](Get-DGDefinitionProp $r 'url')
+                    if ($url -notmatch $script:DGRepoUrlPattern) { throw "${what}: repository url '$url' must be an https://, ssh://, file:// or user@host:path address." }
+                    $rd = [string](Get-DGDefinitionProp $r 'directory')
+                    if (-not $rd) { $rd = Get-DGRepositoryFolderName $url }
+                    $rd = Test-DGRelativeDefinitionPath $rd "${what}: repository directory"
+                    if ($seen.ContainsKey($rd.ToLowerInvariant())) { throw "${what}: repository directory '$rd' is listed twice." }
+                    $seen[$rd.ToLowerInvariant()] = $true
+                    [pscustomobject]@{ Url = $url; Directory = $rd; Description = [string](Get-DGDefinitionProp $r 'description') }
+                })
+        }
+        if ($null -ne ($fl = Get-DGDefinitionProp $j 'files')) {
+            $seen = @{}
+            $assets = Join-Path (Get-DGConfigRoot) 'assets'
+            $files = @(foreach ($x in @($fl | Where-Object { $null -ne $_ })) {
+                    foreach ($p in @($x.PSObject.Properties | ForEach-Object { $_.Name })) { if ($p -notin 'path', 'source', 'description') { throw "${what}: unknown file setting '$p'." } }
+                    $fp = Test-DGRelativeDefinitionPath ([string](Get-DGDefinitionProp $x 'path')) "${what}: file path"
+                    $fs = Test-DGRelativeDefinitionPath ([string](Get-DGDefinitionProp $x 'source')) "${what}: file source (relative to the configuration's assets folder)"
+                    if ($seen.ContainsKey($fp.ToLowerInvariant())) { throw "${what}: file '$fp' is listed twice." }
+                    $seen[$fp.ToLowerInvariant()] = $true
+                    $inRepo = $repos | Where-Object { $fp.StartsWith("$($_.Directory)\", [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+                    if ($inRepo) { throw "${what}: file '$fp' is inside repository '$($inRepo.Directory)'; files in a repository travel with it (git), not with the configuration." }
+                    # A source not in the configuration yet is allowed: dg-ws-files -Capture brings it in.
+                    $full = Join-Path $assets $fs
+                    [pscustomobject]@{ Path = $fp; Source = $fs; SourcePath = $full; Captured = (Test-Path -LiteralPath $full -PathType Leaf); Description = [string](Get-DGDefinitionProp $x 'description') }
+                })
+        }
+        if ($null -ne ($gt = Get-DGDefinitionProp $j 'git')) {
+            foreach ($p in @($gt.PSObject.Properties | ForEach-Object { $_.Name })) { if ($p -notin 'userEmail', 'userName') { throw "${what}: unknown git setting '$p'." } }
+            $ge = [string](Get-DGDefinitionProp $gt 'userEmail'); $gn = [string](Get-DGDefinitionProp $gt 'userName')
+            if ($ge -notmatch '^[^@\s<>]+@[^@\s<>]+$') { throw "${what}: git.userEmail '$ge' is not an email address." }
+            if ($gn -match '[\x00-\x1f<>]') { throw "${what}: git.userName '$gn' is invalid." }
+            $git = [pscustomobject]@{ UserEmail = $ge; UserName = $gn }
+        }
         if ($null -ne ($dv = Get-DGDefinitionProp $j 'device')) {
             # Items are validated by DeviceGuider.Device (the device manifest), which owns their kinds.
             foreach ($p in @($dv.PSObject.Properties | ForEach-Object { $_.Name })) { if ($p -ne 'items') { throw "${what}: unknown device setting '$p'." } }
@@ -120,6 +177,7 @@ function Get-DGWorkspaceDefinition {
                 PSTypeName = 'DeviceGuider.WorkspaceDefinition'
                 Workspace = $ws; Path = $f.FullName; Description = [string](Get-DGDefinitionProp $j 'description')
                 Claude = $claude; Azure = $azure; GitHub = $github; Basecamp = $basecamp; Browser = $browser; Device = $device
+                Repositories = $repos; Files = $files; Git = $git
             })
     }
     $profiles = @($defs | Where-Object Basecamp | ForEach-Object { $_.Basecamp.Profile })

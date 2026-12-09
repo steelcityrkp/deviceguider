@@ -9,7 +9,7 @@ $script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:SavedEnv = @{}
 $script:EnvNames = 'DG_HOME', 'DG_CONFIG_ROOT', 'CLAUDE_CONFIG_DIR', 'MOCK_CLAUDE_LOG', 'MOCK_CLAUDE_EXIT', 'DG_QUIET',
 'DG_ALLOW_PROVIDER_ENV', 'DG_ALLOW_CROSS_WORKSPACE', 'DG_ALLOW_UNQUALIFIED_CLAUDE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN',
-'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE', 'DG_EDGE_USER_DATA_DIR', 'BROWSER'
+'DG_WORKSPACE', 'AZURE_CONFIG_DIR', 'BASECAMP_PROFILE', 'DG_EDGE_USER_DATA_DIR', 'BROWSER', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'
 
 function Get-RepoRoot { $script:RepoRoot }
 
@@ -83,6 +83,10 @@ function New-DGTestSandbox {
     $env:DG_EDGE_USER_DATA_DIR = $sb.EdgeData
     $env:MOCK_CLAUDE_LOG = $sb.Log
     $env:DG_QUIET = '1'
+    # git reads and writes a sandbox global configuration, never the real ~/.gitconfig.
+    $env:GIT_CONFIG_GLOBAL = Join-Path $root 'gitconfig'
+    $env:GIT_CONFIG_NOSYSTEM = '1'
+    Set-Content -LiteralPath $env:GIT_CONFIG_GLOBAL -Value "[user]`n`tname = Test Person`n[init]`n`tdefaultBranch = main" -Encoding utf8
     $sb.ClaudeDirs = @{}
     foreach ($e in $claude.environments) { $sb.ClaudeDirs[$e.workspace] = $e.configDirectory }
     $sb.LegacyPaths = @($claude.legacy.paths)
@@ -135,7 +139,7 @@ function Clear-MockLog { param([Parameter(Mandatory)]$Sandbox) Remove-Item -Lite
 
 function Import-DGSource {
     <# Imports the source modules globally and defines the session commands. #>
-    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map') {
+    foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map', 'DeviceGuider.Sync') {
         Import-Module (Join-Path $script:RepoRoot "modules\$n\$n.psm1") -Global -Force -DisableNameChecking
     }
 }

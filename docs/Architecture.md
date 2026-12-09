@@ -58,6 +58,10 @@ DeviceGuider.Profile.ps1 ── imports ── Core ── Workspaces ── Cla
   navigation, `ws-status`, `ws-doctor`.
 * **DeviceGuider.Claude**: provider configuration, executable resolution (never through
   aliases/functions), launchers, identity contracts, enrollment, legacy retirement.
+* **DeviceGuider.Sync**: workspace content across devices: declared repositories
+  (`dg-ws-repos`), workspace files from configuration assets with capture back (`dg-ws-files`),
+  a commit identity per workspace (`dg-ws-identity`), and `dg-sync`
+  ([WorkspaceSync.md](WorkspaceSync.md)).
 * **operations/**: explicit, operator-invoked operations that are not provisioning
   (v0.1: `claude/RetireLegacy.ps1`).
 
@@ -149,14 +153,17 @@ v0.1 deliberately implements only workspace and Claude provisioning. Planned dir
    `dg-device -Upgrade` (manifest items only) and `-Export` to a WinGet Configuration file.
    Next: upgrades for PowerShell modules and .NET tools; DSC v3 resources for Windows settings.
 5. **Device reconstruction.** Ordered runbooks from inventory + desired state, reusing the
-   installer's verify step, with a known-good reference device to compare against.
+   installer's verify step, with a known-good reference device to compare against. v0.20:
+   workspace content is restored too: declared repositories are cloned, workspace files written
+   from configuration assets (and captured back when edited), a commit identity applied per
+   workspace folder, and `dg-sync` keeps devices in step ([WorkspaceSync.md](WorkspaceSync.md)).
 6. **Drift detection & maintenance.** Scheduled `dg-doctor`-style audits comparing actual
    to desired state, with explicit repair operations.
 7. **Further providers.** First version (v0.4): workspace definitions and contexts for the
    Azure CLI and Basecamp CLI, GitHub organization checks, `ws-<id>` workspace shells and the
    read-only `dg-map` ([WorkspaceContexts.md](WorkspaceContexts.md)); v0.5: a Microsoft Edge
-   profile per workspace for browser sign-ins (`edge-<ws>`, [BrowserProfiles.md](BrowserProfiles.md)); v0.17: the start page as each profile's new tab (`dg-edge-newtab`, an extension loaded once by hand); v0.18: shared Claude identities, an explicit opt-in (`sharesIdentityWith`) for a second workspace on the same login with its own directory and context ([ClaudeEnvironments.md](ClaudeEnvironments.md#shared-identities-sharesidentitywith)); v0.19: command-line sign-ins open in the workspace's Edge profile (`BROWSER` in contexts, device-code login hints; [BrowserProfiles.md](BrowserProfiles.md#command-line-sign-ins-open-in-the-workspaces-profile)). Next: git commit identity
-   per workspace, Claude plugin, marketplace and skill provisioning from the definitions. Other
+   profile per workspace for browser sign-ins (`edge-<ws>`, [BrowserProfiles.md](BrowserProfiles.md)); v0.17: the start page as each profile's new tab (`dg-edge-newtab`, an extension loaded once by hand); v0.18: shared Claude identities, an explicit opt-in (`sharesIdentityWith`) for a second workspace on the same login with its own directory and context ([ClaudeEnvironments.md](ClaudeEnvironments.md#shared-identities-sharesidentitywith)); v0.19: command-line sign-ins open in the workspace's Edge profile (`BROWSER` in contexts, device-code login hints; [BrowserProfiles.md](BrowserProfiles.md#command-line-sign-ins-open-in-the-workspaces-profile)). v0.20: git commit identity
+   per workspace (`dg-ws-identity`, from the definition's `git` section). Next: Claude plugin, marketplace and skill provisioning from the definitions. Other
    cloud CLIs and MCP connectors per workspace, following the Claude provider's pattern: portable definition,
    device-local verified identity, launchers that fail safe.
 

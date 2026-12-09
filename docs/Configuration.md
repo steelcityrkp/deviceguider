@@ -48,7 +48,11 @@ is a mechanism, it belongs in the engine.
 `config/workspaces/<id>.json` describes what a workspace needs (Claude connectors, plugins and
 skills; Azure directory; GitHub organizations; Basecamp account) by name and id, and switches
 those tools to per-workspace login stores. See [WorkspaceContexts.md](WorkspaceContexts.md).
-Its optional `device` section lists the workspace's own apps and tools.
+Its optional `device` section lists the workspace's own apps and tools. Its optional
+`repositories`, `files` and `git` sections list the workspace's git repositories and the files that
+live in its folder but in no repository (for example a root `CLAUDE.md`, kept under `assets`), and
+its commit identity, so
+a new device gets them and your devices stay in step: see [WorkspaceSync.md](WorkspaceSync.md).
 
 ## Device manifest
 
@@ -57,7 +61,9 @@ chosen per device with `dg-device-roles`). See [DeviceManifest.md](DeviceManifes
 
 ## Never in configuration
 
-Credentials, tokens, org ids, emails or session data. The installer refuses a configuration
+Credentials, tokens, org ids, login emails or session data. (One exception: a workspace's commit
+email, `git.userEmail`, which every pushed commit publishes anyway; see
+[WorkspaceSync.md](WorkspaceSync.md).) The installer refuses a configuration
 folder whose JSON contains credential-like keys (`accessToken`, `refreshToken`, `apiKey`,
 `oauthAccount`). Identity contracts (org ids) are enrolled per device and stay in
 `%LOCALAPPDATA%\DeviceGuider\identities`.

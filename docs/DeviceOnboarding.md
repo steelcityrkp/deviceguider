@@ -26,6 +26,9 @@ It runs these steps in order:
    Checkouts with local changes are left alone.
 4. Runs `Install.ps1 -CreateMissingWorkspaces`.
 5. Records `-Roles` and runs `dg-device`. Windows asks once for administrator rights.
+6. Runs `dg-ws-repos`, `dg-ws-files` and `dg-ws-identity -Apply`: clones the repositories your
+   workspace definitions list, writes their workspace files and applies their commit identities
+   ([WorkspaceSync.md](WorkspaceSync.md)).
 
 Every step checks first, so re-run it after a restart or on an existing device. Signing in to
 Claude, Edge, Azure and Basecamp stays with you. The script prints those next steps at the end.
@@ -55,9 +58,13 @@ ws-status
 
 Then authenticate and enroll each Claude environment (see
 [ClaudeEnvironments.md](ClaudeEnvironments.md#authenticate-and-enroll)). Contracts are
-device-local, so every device enrolls once per workspace.
+device-local, so every device enrolls once per workspace. `dg-ws-repos`, `dg-ws-files` and
+`dg-ws-identity -Apply` restore the workspaces' repositories, files and commit identities.
 
 ## Updating a device
+`dg-sync` does all of this in one command (pull, test if the engine changed, install, then the
+workspace repositories and files); see [WorkspaceSync.md](WorkspaceSync.md#dg-sync-one-command-to-catch-up).
+By hand:
 ```powershell
 git -C <engine checkout> pull
 git -C <configuration checkout> pull
@@ -110,7 +117,9 @@ Inventory is not backup. Until the backup capabilities exist (see the Architectu
    possible) and keep the bundle: it lists what is installed, where data lives and which
    credential stores exist. See [Inventory.md](Inventory.md).
 1. Confirm every workspace repository is pushed (`git status`, `git log @{u}..`) and that
-   non-Git workspace documents are backed up and spot-restored.
+   non-Git workspace documents are backed up and spot-restored. List the repositories in the
+   workspace definitions (`dg-ws-repos <ws> -Discover`) and capture workspace files
+   (`dg-ws-files -Capture`), so the new installation restores them.
 2. Note credential recovery paths for each provider account (Claude: log in again and
    re-enroll; nothing in `~/.claude-*` needs to be carried over).
 3. Treat `%LOCALAPPDATA%\DeviceGuider\archives` as sensitive. Carry it only if you need old

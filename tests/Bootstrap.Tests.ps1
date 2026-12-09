@@ -37,6 +37,7 @@ Describe 'Bootstrap script: -WhatIf' {
         $out | Should -Match 'repos\\home\\my-config'
         $out | Should -Match 'repos\\home\\deviceguider'
         $out | Should -Match 'WOULD RUN dg-device-roles dev; dg-device'
+        $out | Should -Match 'WOULD RUN dg-ws-repos; dg-ws-files; dg-ws-identity -Apply'
         Test-Path -LiteralPath $Root | Should -BeFalse
     }
     It 'refuses a relative workspace root' {

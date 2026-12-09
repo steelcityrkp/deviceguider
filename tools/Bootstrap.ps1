@@ -13,6 +13,8 @@
       4. Runs Install.ps1 (-ConfigPath, -WorkspaceRoot, -CreateMissingWorkspaces).
       5. Records -Roles and runs dg-device: the rest of the apps, tools and settings in your
          device manifest. Windows asks once for administrator rights for machine settings.
+      6. Runs dg-ws-repos and dg-ws-files: clones the repositories your workspace definitions
+         list and writes their workspace files (for example a workspace's root CLAUDE.md).
 
     -WhatIf only shows what would happen. Standalone: no DeviceGuider modules, ASCII only.
 
@@ -32,7 +34,7 @@ param(
     # Roles from your devices.json besides 'base' (for example: dev).
     [string[]]$Roles = @(),
     [string]$EngineRepository = 'https://github.com/steelcityrkp/deviceguider.git',
-    # Stop after Install.ps1 (do not run dg-device).
+    # Stop after Install.ps1 (no dg-device, no workspace repositories or files): for example to run dg-health on a device about to be reformatted.
     [switch]$SkipApps
 )
 Set-StrictMode -Version 2.0
@@ -146,6 +148,8 @@ if ($WhatIfPreference) {
     if (-not $SkipApps) {
         Write-Step '5. Apps, tools and settings'
         Write-Note "WOULD RUN dg-device-roles $(if ($Roles) { $Roles -join ',' } else { 'base' }); dg-device" Cyan
+        Write-Step '6. Workspace repositories and files'
+        Write-Note 'WOULD RUN dg-ws-repos; dg-ws-files; dg-ws-identity -Apply' Cyan
     }
     Write-Host ''
     return
@@ -165,11 +169,21 @@ if (-not $SkipApps) {
     Invoke-Native 'pwsh' @('-NoProfile', '-Command', $command) 'dg-device'
 }
 
+# --- 6. Workspace content: the repositories and files your workspace definitions list
+if (-not $SkipApps) {
+    Write-Step '6. Workspace repositories, files and commit identities (dg-ws-repos, dg-ws-files, dg-ws-identity -Apply)'
+    $loader = Join-Path $env:LOCALAPPDATA 'DeviceGuider\runtime\DeviceGuider.Profile.ps1'
+    $command = ". '$($loader -replace "'", "''")'; Invoke-DGWorkspaceRepository | Format-Table -AutoSize | Out-String -Width 200; Invoke-DGWorkspaceFile | Format-Table -AutoSize | Out-String -Width 200; Set-DGWorkspaceIdentity -Apply | Format-Table Workspace, Email, Source, State -AutoSize | Out-String -Width 200"
+    & pwsh -NoProfile -Command $command
+    if ($LASTEXITCODE -ne 0) { Write-Note 'Some repositories or files could not be restored; run dg-ws-repos and dg-ws-files in a new window to see why.' Yellow }
+}
+
 Write-Step 'Done'
 Write-Note 'Next, in a NEW PowerShell 7 window (Windows Terminal):' White
 Write-Note '  dg-doctor             what is set up and what is left'
 Write-Note '  dg-edge-provision     an Edge profile per workspace'
 Write-Note '  claude-<ws>           sign in to each Claude environment, then enroll it (docs\ClaudeEnvironments.md)'
+Write-Note '  dg-ws-identity        commit emails per workspace (set in the configuration, or here with -Email)'
 Write-Note '  dg-map                every workspace and its logins at a glance'
 Write-Note 'Re-run this script any time: it only does what is missing. Restart Windows if an installer asked.'
 Write-Host ''

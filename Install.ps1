@@ -315,7 +315,7 @@ try {
 param($Staging, $Root)
 $ErrorActionPreference = 'Stop'
 $env:DG_CONFIG_ROOT = $null
-foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map') { Import-Module (Join-Path $Staging "modules\$n\$n.psm1") -Force }
+foreach ($n in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map', 'DeviceGuider.Sync') { Import-Module (Join-Path $Staging "modules\$n\$n.psm1") -Force }
 $null = Get-DGWorkspace -WorkspaceRoot $Root
 $null = Get-DGClaudeConfig
 $null = Get-DGWorkspaceDefinition
@@ -373,7 +373,7 @@ param($InstallRoot, $Loader)
 $env:DG_HOME = $InstallRoot
 $env:DG_CONFIG_ROOT = $null
 . $Loader
-$missing = @('dg-status', 'dg-doctor', 'ws-status', 'ws-doctor', 'dg-claude-status', 'dg-claude-enroll', 'dg-claude-provision', 'dg-map', 'ws-leave') + @((Get-DGWorkspace).Id | ForEach-Object { "ws-$_" }) + @((Get-DGClaudeEnvironment).Command) |
+$missing = @('dg-status', 'dg-doctor', 'ws-status', 'ws-doctor', 'dg-claude-status', 'dg-claude-enroll', 'dg-claude-provision', 'dg-map', 'ws-leave', 'dg-ws-repos', 'dg-ws-files', 'dg-ws-identity', 'dg-sync') + @((Get-DGWorkspace).Id | ForEach-Object { "ws-$_" }) + @((Get-DGClaudeEnvironment).Command) |
     Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
 $checks = @(Invoke-DGDoctor -PassThru -SkipIdentity)
 foreach ($m in $missing) { $checks += New-DGCheck 'Install' "Command $m" FAIL 'not defined after loading the runtime' }

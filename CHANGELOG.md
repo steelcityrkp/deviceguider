@@ -4,6 +4,47 @@ What changed in each DeviceGuider engine version, newest first. The version is i
 each version's commit is tagged `v<version>` (for example `v0.19.0`). Entries before v0.19 were
 written afterwards from the commit history.
 
+## 0.20.0 (2026-12-08): workspace sync, OneDrive folders and a setup answer file
+
+- **Workspace definitions** may list `repositories` (`url`, optional `directory`), `files`
+  (`path` in the workspace folder, `source` in the configuration's assets) and `git` (`userEmail`,
+  optional `userName`). Validated on load: no paths outside the folder, no file inside a listed
+  repository. A source not in the configuration yet is allowed (*not captured yet*).
+- **`dg-ws-repos`** clones missing repositories (into a missing or empty folder) and verifies the
+  origin. It never changes an existing checkout: other remotes and non-git folders are reported.
+  `-Pull` fast-forwards clean checkouts. `-Discover <ws>` prints a ready-to-paste `repositories`
+  section from the checkouts already there.
+- **`dg-ws-files`** keeps workspace files in step with the configuration. It compares the file
+  here, the installed copy, the configuration checkout and what it last applied
+  (`workspaces\files.json`). A file edited here is never overwritten silently, and replaced files
+  are backed up. `-Capture` copies an edit, or a file declared but not captured yet, into the
+  configuration checkout to commit. Nothing is applied while the checkout has a version that isn't
+  installed yet.
+- **`dg-ws-identity`**: the commit email (and name) per workspace, from the definition's `git`
+  section (the same on every device), or for one device with `-Email`. Included from the global git
+  configuration with `includeIf "gitdir/i:<workspace>/"`. `-Apply` writes configuration changes and
+  follows a moved workspace root. Configuration.md now allows this one email (it is public in every
+  commit); login emails and org ids stay device-local.
+- **`dg-sync`**: pull the engine, configuration and layers (fast-forward, clean checkouts only),
+  run `Test.ps1` if the engine changed, `Install.ps1`, then `dg-ws-repos`, `dg-ws-files` and
+  `dg-ws-identity -Apply` with the new runtime. `-Repositories` also pulls every declared
+  repository. Reports configuration changes that aren't committed or pushed.
+- `dg-doctor` and `dg-map`: per-workspace *Repositories*, *Workspace files* and *Commit identity*
+  rows (local checks).
+- `tools/Bootstrap.ps1` step 6 restores workspace repositories, files and commit identities on a
+  new device.
+- **Profile folder and OneDrive folders.** New device item kind `onedrive` (`personal` or
+  `business`, with the account's `folder`). For a work account, `dg-device` sets OneDrive's
+  `DefaultRootDir` policy (its tenant, from the item or the workspace's `azure.tenantId`) in the
+  elevated step, before the account signs in. The personal account and an account already signed
+  in are checked, with the location to choose or how to move it. New check-only Windows setting
+  `profileFolderName`. New standalone `tools/New-SetupAnswerFile.ps1` (Windows PowerShell 5.1)
+  writes an `autounattend.xml` that creates a local account with that name during Windows setup,
+  leaving disk selection interactive. See `docs/DeviceManifest.md`.
+- New module `DeviceGuider.Sync`, doc `docs/WorkspaceSync.md`; the example `acme` definition shows
+  the repositories and files sections. 42 new tests (local bare remotes). Tests now point git at a sandbox global
+  configuration (`GIT_CONFIG_GLOBAL`).
+
 ## 0.19.0 (2026-12-07): command-line sign-ins open in the workspace's Edge profile
 
 - **Contexts set `BROWSER`.** `ws-<id>` and `claude-<ws>` set it to Edge in the workspace's own

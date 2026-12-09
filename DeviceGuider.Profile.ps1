@@ -2,7 +2,7 @@
 # installed runtime (%LOCALAPPDATA%\DeviceGuider\runtime). Never fails the profile.
 try {
     $dgModules = Join-Path $PSScriptRoot 'modules'
-    foreach ($dgName in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map') {
+    foreach ($dgName in 'DeviceGuider.Core', 'DeviceGuider.Workspaces', 'DeviceGuider.Context', 'DeviceGuider.Claude', 'DeviceGuider.Browser', 'DeviceGuider.Device', 'DeviceGuider.Health', 'DeviceGuider.Map', 'DeviceGuider.Sync') {
         Import-Module (Join-Path $dgModules "$dgName\$dgName.psm1") -Global -DisableNameChecking -ErrorAction Stop
     }
     Initialize-DGWorkspaceCommands

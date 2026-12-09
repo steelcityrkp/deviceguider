@@ -304,3 +304,95 @@ Microsoft Azure CLI  Microsoft.AzureCLI 2.70.0   2.71.0    winget
         Test-Path $file | Should -BeFalse
     }
 }
+
+Describe 'OneDrive folders and the profile folder name' {
+    BeforeEach {
+        $script:sb = New-DGTestSandbox
+        Mock-DeviceProbes
+        $script:Tenant = '00000000-0000-0000-0000-00000000aaaa'
+        $script:DataRoot = Join-Path $sb.Root 'D\Users\Me'
+        $script:FakeAccounts = @(); $script:FakePolicy = $null; $script:PolicyWrites = 0
+        Mock -ModuleName DeviceGuider.Device Get-DGOneDriveAccount { $script:FakeAccounts }
+        Mock -ModuleName DeviceGuider.Device Get-DGOneDriveRootPolicy { $script:FakePolicy }
+        Mock -ModuleName DeviceGuider.Device Get-DGWindowsSettingValue { if ($Id -eq 'profileFolderName') { 'me' } else { $false } }
+        Set-Manifest @{ schemaVersion = 1; roles = [ordered]@{
+                base    = @{ items = @(@{ kind = 'windows'; id = 'profileFolderName'; value = 'Me' }) }
+                desktop = @{ items = @(
+                        @{ kind = 'onedrive'; id = 'personal'; folder = (Join-Path $DataRoot 'OneDrive') }
+                        @{ kind = 'onedrive'; id = 'business'; tenantId = $Tenant; folder = (Join-Path $DataRoot 'OneDrive - Acme') }
+                    ) }
+            } }
+        Set-DGDeviceRole desktop
+        $script:plan = { @(Get-DGDevicePlan | Where-Object { $_.Kind -eq 'onedrive' -or $_.Id -eq 'profileFolderName' }) }
+    }
+    AfterEach { Remove-DGTestSandbox $script:sb }
+
+    It 'refuses <Case>' -TestCases @(
+        @{ Case = 'an unknown account kind'; Item = @{ kind = 'onedrive'; id = 'family'; folder = 'D:\x\OneDrive' }; Error = "*'personal' or 'business'*" }
+        @{ Case = 'a relative folder'; Item = @{ kind = 'onedrive'; id = 'personal'; folder = 'OneDrive' }; Error = '*full path*' }
+        @{ Case = 'business without a tenant'; Item = @{ kind = 'onedrive'; id = 'business'; folder = 'D:\x\OneDrive' }; Error = '*tenantId*' }
+        @{ Case = 'a profile folder with a slash'; Item = @{ kind = 'windows'; id = 'profileFolderName'; value = 'a/b' }; Error = '*folder name*' }
+        @{ Case = 'a profile folder with a backslash'; Item = @{ kind = 'windows'; id = 'profileFolderName'; value = 'a\b' }; Error = '*folder name*' }
+    ) {
+        param($Item, $Error)
+        Set-Manifest @{ schemaVersion = 1; roles = @{ base = @{ items = @($Item) } } }
+        { Test-DGDeviceManifest } | Should -Throw $Error
+    }
+    It 'a work account in a workspace definition takes the workspace''s Azure tenant' {
+        $acme = (Get-Content (Join-Path $sb.ConfigRoot 'workspaces\acme.json') -Raw | ConvertFrom-Json).azure.tenantId
+        Set-WorkspaceDevice acme @{ items = @(@{ kind = 'onedrive'; id = 'business'; folder = 'D:\Users\Me\OneDrive - Acme'; roles = @('desktop') }) }
+        $acme | Should -Be $Tenant   # the same account as the role's item, so listed once
+        $b = @(Get-DGDeviceItem | Where-Object { $_.Kind -eq 'onedrive' -and $_.Id -eq 'business' })
+        $b.Count | Should -Be 1
+        $b[0].AlsoFrom | Should -Be @('ws:acme')
+        Set-WorkspaceDevice globex @{ items = @(@{ kind = 'onedrive'; id = 'business'; folder = 'D:\x\OneDrive' }) }
+        { Test-DGDeviceManifest } | Should -Throw '*azure.tenantId*'
+    }
+    It 'checks the profile folder name, case-insensitively, and never tries to set it' {
+        $p = & $plan | Where-Object Id -eq 'profileFolderName'
+        $p.State | Should -Be 'Present'
+        Mock -ModuleName DeviceGuider.Device Get-DGWindowsSettingValue { if ($Id -eq 'profileFolderName') { 'someone' } else { $false } }
+        $p = & $plan | Where-Object Id -eq 'profileFolderName'
+        $p.State | Should -Be 'Check'
+        $p.Detail | Should -BeLike 'now: someone; *New-SetupAnswerFile.ps1 -UserName Me*'
+    }
+    It 'sets the work account location policy before sign-in, in the elevated step, once' {
+        New-Item -ItemType Directory -Path $DataRoot -Force | Out-Null
+        $b = & $plan | Where-Object Id -eq 'business'
+        $b.State | Should -Be 'NeedsAdmin'
+        $b.Detail | Should -BeLike "*DefaultRootDir) to $DataRoot*"
+        $r = @(Invoke-DGDeviceProvision -PassThru 6>$null)
+        ($r | Where-Object Name -eq 'OneDrive business folder').Result | Should -Be 'Set'
+        $script:ElevatedCalls | Should -Be 1
+        # Policy now in place: nothing more to set, sign in remains.
+        $script:FakePolicy = $DataRoot
+        $b = & $plan | Where-Object Id -eq 'business'
+        $b.State | Should -Be 'Check'; $b.Detail | Should -BeLike '*sign in to OneDrive with the work account*'
+    }
+    It 'the elevated command writes the tenant''s DefaultRootDir value' {
+        $i = @(Get-DGDeviceItem | Where-Object Id -eq 'business')[0]
+        $cmd = & (Get-Module DeviceGuider.Device) { param($x) Get-DGOneDrivePolicyCommand $x } $i
+        $cmd | Should -BeLike "*Policies\Microsoft\OneDrive\DefaultRootDir*-Name '$Tenant'*-Value '$DataRoot'*"
+    }
+    It 'the personal account can only be checked, with the location to choose' {
+        New-Item -ItemType Directory -Path (Join-Path $DataRoot 'OneDrive') -Force | Out-Null
+        $p = & $plan | Where-Object Id -eq 'personal'
+        $p.State | Should -Be 'Check'
+        $p.Detail | Should -BeLike "*Change location > $DataRoot*Use this location*"
+    }
+    It 'is present when each account syncs to its folder, and says how to move one that does not' {
+        $script:FakeAccounts = @(
+            [pscustomobject]@{ Kind = 'personal'; TenantId = ''; Folder = (Join-Path $DataRoot 'OneDrive') }
+            [pscustomobject]@{ Kind = 'business'; TenantId = $Tenant; Folder = 'C:\Users\me\OneDrive - Acme' }
+        )
+        $all = & $plan
+        ($all | Where-Object Id -eq 'personal').State | Should -Be 'Present'
+        $b = $all | Where-Object Id -eq 'business'
+        $b.State | Should -Be 'Check'; $b.Detail | Should -BeLike '*syncs to C:\Users\me\OneDrive - Acme*Unlink this PC*'
+    }
+    It 'says so when the data drive is not on this device' {
+        Set-Manifest @{ schemaVersion = 1; roles = @{ base = @{ items = @() }; desktop = @{ items = @(@{ kind = 'onedrive'; id = 'personal'; folder = 'Q:\Users\Me\OneDrive' }) } } }
+        if (Test-Path 'Q:\') { Set-ItResult -Skipped -Because 'this machine has a Q: drive' }
+        (& $plan).Detail | Should -Be 'drive Q:\ is not on this device'
+    }
+}

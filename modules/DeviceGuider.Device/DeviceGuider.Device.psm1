@@ -14,7 +14,9 @@
     Item kinds: winget (packages, including Store ones), psmodule (PowerShell Gallery, current user),
     npm (global packages), dotnettool (.NET global tools), command (a program on PATH, with an
     optional install command from the configuration), windows (named Windows settings), git (global
-    git settings). An item may add 'roles' (only on devices with one of them) and 'detect', a PowerShell test that finds it when its own probe cannot
+    git settings), onedrive (where a OneDrive account's folder is: 'personal', or 'business' with
+    its tenantId; for business accounts DeviceGuider sets the OneDrive policy DefaultRootDir before
+    the account signs in, for the personal account it can only check). An item may add 'roles' (only on devices with one of them) and 'detect', a PowerShell test that finds it when its own probe cannot
     (an app installed outside winget). Any item can be check-only ("install": false) with a "remedy" to show instead.
     devices.json may also hold a 'drop' list: things never to (re)install. Nothing is removed automatically.
     And a 'windowsLifecycle' list: rows for dg-health's table of Windows end-of-updates dates.
@@ -25,12 +27,17 @@ Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Core\DeviceGuider.Core.p
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Workspaces\DeviceGuider.Workspaces.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\DeviceGuider.Context\DeviceGuider.Context.psm1')
 
-$script:DGDeviceKinds = 'winget', 'psmodule', 'npm', 'dotnettool', 'command', 'windows', 'git'
+$script:DGDeviceKinds = 'winget', 'psmodule', 'npm', 'dotnettool', 'command', 'windows', 'git', 'onedrive'
+# The OneDrive policy that sets where a work or school account's folder is created (value name: tenant id).
+$script:DGOneDriveRootPolicy = 'HKLM:\SOFTWARE\Policies\Microsoft\OneDrive\DefaultRootDir'
+$script:DGGuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 # Windows settings DeviceGuider knows how to read and set. Admin = needs an elevated process.
 $script:DGWindowsSettings = @{
     longPaths       = @{ Name = 'Long paths'; Admin = $true; Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'; Value = 'LongPathsEnabled' }
     developerMode   = @{ Name = 'Developer mode'; Admin = $true; Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'; Value = 'AllowDevelopmentWithoutDevLicense' }
     executionPolicy = @{ Name = 'Execution policy (current user)'; Admin = $false }
+    # Check-only: the profile folder is named when the account is first created (Windows setup).
+    profileFolderName = @{ Name = 'User profile folder name'; Admin = $false; CheckOnly = $true }
 }
 
 #region Desired state
@@ -39,17 +46,17 @@ function Get-DGDeviceManifestPath { [CmdletBinding()] param() Join-Path (Get-DGC
 
 function ConvertTo-DGDeviceItem {
     <# Validates one manifest item and normalizes it. $Origin: 'role:<name>' or 'ws:<id>'. #>
-    param($Raw, [string]$Origin, [string]$What)
+    param($Raw, [string]$Origin, [string]$What, [string]$DefaultTenantId)
     $p = { param($n) Get-DGDefinitionProp $Raw $n }
     $kind = [string](& $p 'kind'); $id = [string](& $p 'id')
     if ($kind -notin $script:DGDeviceKinds) { throw "${What}: item kind '$kind' is not one of $($script:DGDeviceKinds -join ', ')." }
     if (-not $id) { throw "${What}: every item needs an 'id' ($kind)." }
-    $known = 'kind', 'id', 'name', 'install', 'remedy', 'description', 'source', 'scope', 'override', 'minimumVersion', 'installCommand', 'value', 'detect', 'roles'
+    $known = 'kind', 'id', 'name', 'install', 'remedy', 'description', 'source', 'scope', 'override', 'minimumVersion', 'installCommand', 'value', 'detect', 'roles', 'folder', 'tenantId'
     foreach ($k in @($Raw.PSObject.Properties | ForEach-Object { $_.Name })) { if ($k -notin $known) { throw "${What}: item '$id' has an unknown field '$k'." } }
     $install = & $p 'install'; $install = if ($null -eq $install) { $true } else { [bool]$install }
     $item = [ordered]@{
         Origin = $Origin; Kind = $kind; Id = $id; Name = $(if (& $p 'name') { [string](& $p 'name') } else { $id })
-        Install = $install; Remedy = [string](& $p 'remedy'); Source = ''; Scope = ''; Override = ''; MinimumVersion = ''; InstallCommand = ''; Value = $null; Detect = [string](& $p 'detect'); Roles = @(& $p 'roles' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        Install = $install; Remedy = [string](& $p 'remedy'); Source = ''; Scope = ''; Override = ''; MinimumVersion = ''; InstallCommand = ''; Value = $null; Folder = ''; TenantId = ''; Detect = [string](& $p 'detect'); Roles = @(& $p 'roles' | Where-Object { $_ } | ForEach-Object { [string]$_ })
     }
     switch ($kind) {
         'winget' {
@@ -69,8 +76,27 @@ function ConvertTo-DGDeviceItem {
             $item.Value = & $p 'value'
             if ($null -eq $item.Value) { throw "${What}: Windows setting '$id' needs a 'value'." }
             if ($id -eq 'executionPolicy' -and [string]$item.Value -notin 'RemoteSigned', 'AllSigned', 'Unrestricted', 'Bypass', 'Restricted') { throw "${What}: executionPolicy value '$($item.Value)' is invalid." }
-            if ($id -ne 'executionPolicy' -and $item.Value -isnot [bool]) { throw "${What}: Windows setting '$id' needs true or false." }
+            if ($id -eq 'profileFolderName') {
+                if ($item.Value -isnot [string] -or $item.Value -notmatch '^[^\\/:*?"<>|.][^\\/:*?"<>|]{0,63}$') { throw "${What}: profileFolderName needs a folder name." }
+                $item.Install = $false
+                if (-not $item.Remedy) { $item.Remedy = "Named when Windows is installed: put an answer file on the install USB with tools\New-SetupAnswerFile.ps1 -UserName $($item.Value). An existing profile folder can't be renamed safely." }
+            }
+            elseif ($id -ne 'executionPolicy' -and $item.Value -isnot [bool]) { throw "${What}: Windows setting '$id' needs true or false." }
             $item.Name = if (& $p 'name') { [string](& $p 'name') } else { $script:DGWindowsSettings[$id].Name }
+        }
+        'onedrive' {
+            if ($id -notin 'personal', 'business') { throw "${What}: onedrive item id must be 'personal' or 'business'." }
+            $item.Folder = [string](& $p 'folder')
+            if (-not $item.Folder -or -not [System.IO.Path]::IsPathRooted($item.Folder) -or -not (Split-Path -Parent $item.Folder)) { throw "${What}: onedrive item '$id' needs the full path of its OneDrive folder in 'folder'." }
+            $item.Folder = $item.Folder.TrimEnd('\', '/')
+            $item.TenantId = [string](& $p 'tenantId')
+            # In a workspace definition, a work account defaults to the workspace's Azure tenant.
+            if ($id -eq 'business' -and -not $item.TenantId) { $item.TenantId = $DefaultTenantId }
+            if ($id -eq 'business' -and $item.TenantId -notmatch $script:DGGuid) { throw "${What}: onedrive business item needs the organization's 'tenantId' (a GUID), or azure.tenantId in its workspace definition." }
+            if ($id -eq 'personal' -and $item.TenantId) { throw "${What}: onedrive personal item takes no tenantId." }
+            # The personal account has no location policy: check-only.
+            if ($id -eq 'personal') { $item.Install = $false }
+            if (-not (& $p 'name')) { $item.Name = "OneDrive $id folder" }
         }
         'git' {
             if ($id -notmatch '^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$') { throw "${What}: git setting '$id' is not a git config key." }
@@ -185,7 +211,8 @@ function Get-DGWorkspaceDeviceItem {
     <# Items from the 'device' section of every workspace definition, in workspace order. #>
     [CmdletBinding()] param()
     foreach ($d in @(Get-DGWorkspaceDefinition | Where-Object Device | Sort-Object Workspace)) {
-        foreach ($raw in $d.Device.Items) { ConvertTo-DGDeviceItem $raw "ws:$($d.Workspace)" "Workspace definition '$($d.Workspace).json', device" }
+        $tenant = if ($d.Azure) { [string]$d.Azure.TenantId } else { '' }
+        foreach ($raw in $d.Device.Items) { ConvertTo-DGDeviceItem $raw "ws:$($d.Workspace)" "Workspace definition '$($d.Workspace).json', device" $tenant }
     }
 }
 
@@ -219,7 +246,7 @@ function Get-DGDeviceItem {
     $all = @($all | Where-Object { -not $dropped.ContainsKey("$($_.Kind):$($_.Id)".ToLowerInvariant()) })
     $seen = @{}
     foreach ($i in $all) {
-        $key = "$($i.Kind):$($i.Id)".ToLowerInvariant()
+        $key = "$($i.Kind):$($i.Id)$(if ($i.TenantId) { ":$($i.TenantId)" })".ToLowerInvariant()
         if ($seen.ContainsKey($key)) { $seen[$key].AlsoFrom += $i.Origin; continue }
         $copy = $i.PSObject.Copy(); $copy | Add-Member -NotePropertyName AlsoFrom -NotePropertyValue @() -Force
         $seen[$key] = $copy
@@ -296,9 +323,38 @@ function Test-DGCommand {
     return [bool](Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue)
 }
 
+function Get-DGOneDriveAccount {
+    <# OneDrive accounts set up for this Windows user: Kind (personal, business), TenantId and Folder. #>
+    [CmdletBinding()] param()
+    foreach ($k in @(Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\OneDrive\Accounts' -ErrorAction SilentlyContinue)) {
+        $kind = if ($k.PSChildName -eq 'Personal') { 'personal' } elseif ($k.PSChildName -like 'Business*') { 'business' } else { '' }
+        if (-not $kind) { continue }
+        $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+        $folder = if ($v -and $null -ne $v.PSObject.Properties['UserFolder']) { [string]$v.UserFolder } else { '' }
+        if (-not $folder) { continue }
+        $tenant = if ($null -ne $v.PSObject.Properties['ConfiguredTenantId']) { [string]$v.ConfiguredTenantId } else { '' }
+        [pscustomobject]@{ Kind = $kind; TenantId = $tenant; Folder = $folder.TrimEnd('\') }
+    }
+}
+
+function Get-DGOneDriveRootPolicy {
+    <# The DefaultRootDir policy value for a tenant (the folder its OneDrive folder is created in), or $null. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$TenantId)
+    $v = Get-ItemProperty -LiteralPath $script:DGOneDriveRootPolicy -Name $TenantId -ErrorAction SilentlyContinue
+    if ($v) { return ([string]$v.$TenantId).TrimEnd('\') }
+    return $null
+}
+
+function Get-DGOneDrivePolicyCommand([object]$Item) {
+    <# The PowerShell line that sets an item's DefaultRootDir policy (run elevated). #>
+    $parent = (Split-Path -Parent $Item.Folder) -replace "'", "''"
+    "if (-not (Test-Path '$script:DGOneDriveRootPolicy')) { New-Item -Path '$script:DGOneDriveRootPolicy' -Force | Out-Null }; New-ItemProperty -LiteralPath '$script:DGOneDriveRootPolicy' -Name '$($Item.TenantId)' -PropertyType String -Value '$parent' -Force | Out-Null"
+}
+
 function Get-DGWindowsSettingValue {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Id)
     if ($Id -eq 'executionPolicy') { return [string](Get-ExecutionPolicy -Scope CurrentUser) }
+    if ($Id -eq 'profileFolderName') { return (Split-Path -Leaf ([Environment]::GetFolderPath('UserProfile'))) }
     $s = $script:DGWindowsSettings[$Id]
     $v = Get-ItemProperty -LiteralPath $s.Path -Name $s.Value -ErrorAction SilentlyContinue
     return ($v -and [int]$v.($s.Value) -eq 1)
@@ -436,11 +492,28 @@ function Get-DGDevicePlan {
             'command' { if (Test-DGCommand -Name $i.Id) { $state = 'Present' } }
             'windows' {
                 $now = Get-DGWindowsSettingValue -Id $i.Id
-                if ($i.Id -eq 'executionPolicy') { if ($now -eq [string]$i.Value) { $state = 'Present' } else { $detail = "now: $now" } }
+                if ($i.Id -in 'executionPolicy', 'profileFolderName') { if ($now -eq [string]$i.Value) { $state = 'Present' } else { $detail = "now: $now" } }
                 elseif ([bool]$now -eq [bool]$i.Value) { $state = 'Present' }
                 if ($state -ne 'Present' -and $script:DGWindowsSettings[$i.Id].Admin) {
                     if ($null -eq $elevated) { $elevated = Test-DGElevated }
                     if (-not $elevated) { $state = 'NeedsAdmin'; $detail = 'set in one elevated step (a Windows prompt)' }
+                }
+            }
+            'onedrive' {
+                if (-not $cache.ContainsKey('onedrive')) { $cache['onedrive'] = @(Get-DGOneDriveAccount) }
+                $acct = @($cache['onedrive'] | Where-Object { $_.Kind -eq $i.Id -and ($i.Id -eq 'personal' -or $_.TenantId -eq $i.TenantId) }) | Select-Object -First 1
+                $parent = Split-Path -Parent $i.Folder
+                $drive = [System.IO.Path]::GetPathRoot($i.Folder)
+                $existing = if (Test-Path -LiteralPath $i.Folder -PathType Container) { " (the folder is already there: choose 'Use this location')" } else { '' }
+                if ($acct -and (Test-DGSamePath $acct.Folder $i.Folder)) { $state = 'Present'; $detail = $i.Folder }
+                elseif ($acct) { $state = 'Check'; $detail = "syncs to $($acct.Folder), not $($i.Folder): OneDrive settings > Account > Unlink this PC, then sign in again and choose $parent as the location" }
+                elseif (-not (Test-Path -LiteralPath $drive)) { $state = 'Check'; $detail = "drive $drive is not on this device" }
+                elseif ($i.Id -eq 'personal') { $state = 'Check'; $detail = "not signed in yet: in OneDrive setup choose Change location > $parent$existing" }
+                elseif ((Get-DGOneDriveRootPolicy -TenantId $i.TenantId) -and (Test-DGSamePath (Get-DGOneDriveRootPolicy -TenantId $i.TenantId) $parent)) { $state = 'Check'; $detail = "location policy set to $parent; sign in to OneDrive with the work account$existing" }
+                else {
+                    $detail = "sets the OneDrive location policy (DefaultRootDir) to $parent, before the work account signs in"
+                    if ($null -eq $elevated) { $elevated = Test-DGElevated }
+                    if (-not $elevated) { $state = 'NeedsAdmin' }
                 }
             }
             'git' {
@@ -451,7 +524,7 @@ function Get-DGDevicePlan {
             }
         }
         if ($state -eq 'Missing' -and $i.Detect -and (Test-DGDetect -Expression $i.Detect)) { $state = 'Present'; $detail = 'detected' }
-        if ($state -in 'Missing', 'NeedsAdmin' -and -not $i.Install) { $state = 'Check'; $detail = $i.Remedy }
+        if ($state -in 'Missing', 'NeedsAdmin' -and -not $i.Install) { $state = 'Check'; $detail = $(if ($detail -and $i.Kind -eq 'windows') { "$detail; $($i.Remedy)" } else { $i.Remedy }) }
         $i | Select-Object *, @{ n = 'State'; e = { $state } }, @{ n = 'Detail'; e = { $detail } }
     }
 }
@@ -498,6 +571,7 @@ function Install-DGDeviceItem {
             return $true
         }
         'git' { return ((Invoke-DGDeviceTool -Name 'git' -Arguments @('config', '--global', $i.Id, $i.Value)).ExitCode -eq 0) }
+        'onedrive' { & ([scriptblock]::Create((Get-DGOneDrivePolicyCommand $i))); return $true }
     }
 }
 
@@ -526,6 +600,7 @@ function Invoke-DGElevatedSetting {
     <# Sets Windows settings that need administrator rights in one elevated PowerShell (one prompt). #>
     [CmdletBinding()] param([Parameter(Mandatory)][object[]]$Item)
     $lines = foreach ($i in $Item) {
+        if ($i.Kind -eq 'onedrive') { Get-DGOneDrivePolicyCommand $i; continue }
         $s = $script:DGWindowsSettings[$i.Id]
         "if (-not (Test-Path '$($s.Path)')) { New-Item -Path '$($s.Path)' -Force | Out-Null }; New-ItemProperty -LiteralPath '$($s.Path)' -Name '$($s.Value)' -PropertyType DWord -Value $([int][bool]$i.Value) -Force | Out-Null"
     }
@@ -559,7 +634,7 @@ function Invoke-DGDeviceProvision {
         }
         switch ($r.State) {
             'Present' { $r.Result = 'OK' }
-            'Check' { $r.Result = 'Check'; $r.Detail = $p.Remedy }
+            'Check' { $r.Result = 'Check'; $r.Detail = $(if ($p.Detail) { $p.Detail } else { $p.Remedy }) }
             'Blocked' { $r.Result = 'Blocked' }
             'NeedsAdmin' { $admin.Add($p); $r.Result = $(if ($WhatIfPreference) { 'WouldSet' } else { 'Pending' }) }
             'Missing' {
@@ -706,7 +781,7 @@ function Test-DGDeviceState {
         $check = @($g.Group | Where-Object State -eq 'Check')
         $label = if ($g.Name -eq '(device)') { "roles $((Get-DGDeviceRole).Roles -join ', ')" } else { "workspace $($g.Name)" }
         if ($missing) { [pscustomobject]@{ PSTypeName = 'DeviceGuider.ContextResult'; Workspace = $g.Name; Service = 'Device apps'; State = 'Missing'; Summary = "$($missing.Count) of $($g.Count) missing"; Detail = "$label; missing: $($missing.Name -join ', ')"; Remedy = 'dg-device -WhatIf, then dg-device' } }
-        elseif ($check) { [pscustomobject]@{ PSTypeName = 'DeviceGuider.ContextResult'; Workspace = $g.Name; Service = 'Device apps'; State = 'Warn'; Summary = "$($check.Count) to check"; Detail = "$label; " + (($check | ForEach-Object { "$($_.Name): $($_.Remedy)" }) -join '; '); Remedy = 'dg-device -WhatIf' } }
+        elseif ($check) { [pscustomobject]@{ PSTypeName = 'DeviceGuider.ContextResult'; Workspace = $g.Name; Service = 'Device apps'; State = 'Warn'; Summary = "$($check.Count) to check"; Detail = "$label; " + (($check | ForEach-Object { "$($_.Name): $(if ($_.Detail) { $_.Detail } else { $_.Remedy })" }) -join '; '); Remedy = 'dg-device -WhatIf' } }
         else { [pscustomobject]@{ PSTypeName = 'DeviceGuider.ContextResult'; Workspace = $g.Name; Service = 'Device apps'; State = 'OK'; Summary = "$($g.Count) present"; Detail = $label; Remedy = '' } }
     }
 }

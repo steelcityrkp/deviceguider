@@ -23,5 +23,12 @@
   },
   "device": {
     "items": [ { "kind": "npm", "id": "azurite" } ]
-  }
+  },
+  "repositories": [
+    { "url": "https://github.com/acme-corp/acme-app.git" },
+    { "url": "https://github.com/acme-corp/infrastructure.git", "directory": "ops/infrastructure" }
+  ],
+  "files": [
+    { "path": "CLAUDE.md", "source": "workspaces/acme/CLAUDE.md" }
+  ]
 }

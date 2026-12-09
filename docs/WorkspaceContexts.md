@@ -52,6 +52,10 @@ is present switches that tool to a per-workspace login store.
 | `basecamp` | `profile` | the Basecamp CLI profile for this workspace (default: the workspace id) |
 | | `accountId`, `accountName` | the expected Basecamp account |
 | `browser` | `profileName`, `extensions`, `links` | the workspace's own Microsoft Edge profile, its expected extensions and start-page links: [BrowserProfiles.md](BrowserProfiles.md) |
+| `device` | `items` | the workspace's own apps and tools: [DeviceManifest.md](DeviceManifest.md) |
+| `repositories` | `url`, optional `directory` | the git repositories the workspace holds; `dg-ws-repos` clones missing ones: [WorkspaceSync.md](WorkspaceSync.md) |
+| `files` | `path`, `source` | files in the workspace folder but in no repository (a root `CLAUDE.md`), from your configuration's assets; `dg-ws-files` keeps them in step: [WorkspaceSync.md](WorkspaceSync.md) |
+| `git` | `userEmail`, optional `userName` | the commit identity for the workspace's repositories on every device (`dg-ws-identity -Apply`): [WorkspaceSync.md](WorkspaceSync.md) |
 
 Unknown ids can be left out at first: `dg-map` reports what the login actually uses, so you can
 record it after the first sign-in.

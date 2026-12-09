@@ -36,3 +36,5 @@ changes and `docs/Configuration.md` before touching what belongs to configuratio
   modules, runtime or configuration), read-only, offline by default, ASCII, and Windows
   PowerShell 5.1 compatible (`[System.IO.Path]::Combine`, not `Join`). It never reads secret
   contents; credential stores are recorded by presence only. See `docs/Inventory.md`.
+  `tools/New-SetupAnswerFile.ps1` follows the same standalone, ASCII, 5.1 rules, and its answer
+  file never automates disk partitioning.
